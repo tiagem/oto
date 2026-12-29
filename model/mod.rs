@@ -42,6 +42,15 @@ pub fn build() -> Model {
     model
 }
 
+/// Every piece on its own as points and triangles, with cells `detail` times the usual size.
+#[allow(dead_code)] // Only `examples/mesh.rs` uses it.
+pub fn meshes(detail: f32) -> impl Iterator<Item = (String, Vec<P>, Vec<u32>)> {
+    sdf::pieces().into_iter().map(move |piece| {
+        let (points, triangles) = surface_net(&piece.field, piece.min, piece.max, piece.cell * detail);
+        (format!("{:?}", piece.region), points, triangles)
+    })
+}
+
 /// Runs `f` over `0..n` on every core, keeping the order.
 fn parallel<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
