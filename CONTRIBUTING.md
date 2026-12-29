@@ -1,0 +1,52 @@
+# Contributing to Oto
+
+Thanks for helping. Be kind, assume good faith, and keep it about the work.
+
+## Tell us about your headphones
+
+The most useful thing you can do is try Oto with your pair and open a [headphone report](https://github.com/tiagem/oto/issues/new?template=headphones.yml), also when everything works. No code needed.
+
+## Report a bug or suggest something
+
+Search the [issues](https://github.com/tiagem/oto/issues) first, then open a [new one](https://github.com/tiagem/oto/issues/new/choose). For anything bigger than a fix, open an issue before writing code, so we agree on where it's going.
+
+## Work on the code
+
+```bash
+brew install rustup                                # once
+export PATH="$(brew --prefix rustup)/bin:$PATH"
+cargo run -- --scene hero                          # the app with sample data
+cargo test
+cargo fmt && cargo clippy --all-targets -- -D warnings
+```
+
+`rust-toolchain.toml` picks the compiler. macOS only lets a program use Bluetooth from an app bundle, so to try real headphones build one: `./scripts/bundle.sh --debug && open dist/Oto.app`.
+
+You can check the interface without opening a window:
+
+```bash
+cargo run -- --snap out.png --scene ambient --scale 2
+```
+
+`src/demo.rs` lists the scenes. Liquid Glass only shows in a real window.
+
+### Adding or fixing a setting
+
+1. Add the messages for each protocol to `src/protocol/command.rs`: the question, the change and the reply.
+2. Add a test with bytes captured from a headset, or say where the layout comes from.
+3. Keep the value in `Headset` as an `Option`. It stays `None` until the headset reports it, and the interface only shows what's there.
+
+### Changing the 3D model
+
+Edit `model/sdf.rs` and build. The mesh, the hit testing and the icon all come from there. `./scripts/icon.sh` draws the icon again.
+
+Please don't add logos, brand names on the model, or files taken from a manufacturer.
+
+## Pull requests
+
+- One change per pull request, with a short description of what changes for the person using it.
+- A screenshot or a clip if it shows.
+- Say which headphones you tried it with, or that you didn't.
+- CI runs the formatter, the linter and the tests.
+
+Write code, comments and interface text in US English. By contributing you agree to license your work under the [MIT license](LICENSE).

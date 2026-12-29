@@ -1,0 +1,166 @@
+//! The headphone model: the mesh `build.rs` made, and the fields it came from for hit testing.
+
+#[path = "../model/sdf.rs"]
+mod sdf;
+
+pub use sdf::{Matrix, P, Part, Region, cup_matrix, cushion_matrix, into_local, multiply, turn_local};
+
+use std::sync::OnceLock;
+
+/// Vertex and index data, and each part's index range.
+pub mod mesh {
+    pub static VERTICES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/vertices.bin"));
+    pub static INDICES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/indices.bin"));
+    include!(concat!(env!("OUT_DIR"), "/model.rs"));
+}
+
+/// Which ear a piece is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Right,
+    Left,
+}
+
+impl Side {
+    pub const BOTH: [Side; 2] = [Side::Right, Side::Left];
+
+    pub fn sign(self) -> f32 {
+        match self {
+            Side::Right => 1.0,
+            Side::Left => -1.0,
+        }
+    }
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// The transforms of the model's moving parts.
+#[derive(Clone, Copy, Debug)]
+pub struct Pose {
+    /// Per [`Side`].
+    pub cups: [Matrix; 2],
+    pub cushions: [Matrix; 2],
+}
+
+impl Pose {
+    pub fn new(swivel: [f32; 2], door: [f32; 2]) -> Pose {
+        Pose {
+            cups: Side::BOTH.map(|s| cup_matrix(s.sign(), swivel[s.index()])),
+            cushions: Side::BOTH.map(|s| cushion_matrix(s.sign(), swivel[s.index()], door[s.index()])),
+        }
+    }
+}
+
+/// Where a ray met the model.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit {
+    pub region: Region,
+    pub side: Side,
+    pub distance: f32,
+    /// The point in the space of the part it's on.
+    pub local: P,
+}
+
+fn pieces() -> &'static [sdf::Piece] {
+    static PIECES: OnceLock<Vec<sdf::Piece>> = OnceLock::new();
+    PIECES.get_or_init(sdf::pieces)
+}
+
+/// The first thing a ray from `origin` along the unit vector `dir` meets.
+pub fn pick(pose: &Pose, origin: P, dir: P) -> Option<Hit> {
+    const IDENTITY: Matrix = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+    let mut best: Option<Hit> = None;
+    for side in Side::BOTH {
+        let detail = if side == Side::Left { Part::Left } else { Part::Right };
+        let cup = &pose.cups[side.index()];
+        for (part, matrix) in [(Part::Cup, cup), (detail, cup), (Part::Cushion, &pose.cushions[side.index()])] {
+            pick_part(part, side, matrix, origin, dir, &mut best);
+        }
+    }
+    pick_part(Part::Band, Side::Right, &IDENTITY, origin, dir, &mut best);
+    best.map(|hit| match hit.region {
+        Region::Crown | Region::Pad | Region::Arm | Region::Spring if hit.local[0] < 0.0 => Hit { side: Side::Left, ..hit },
+        _ => hit,
+    })
+}
+
+fn pick_part(part: Part, side: Side, matrix: &Matrix, origin: P, dir: P, best: &mut Option<Hit>) {
+    let (o, d) = (into_local(matrix, origin), turn_local(matrix, dir));
+    for piece in pieces().iter().filter(|piece| piece.part == part) {
+        let Some((near, far)) = clip(o, d, piece.min, piece.max) else { continue };
+        let limit = best.map_or(far, |hit| far.min(hit.distance));
+        let mut along = near;
+        for _ in 0..96 {
+            if along > limit {
+                break;
+            }
+            let p: P = std::array::from_fn(|i| o[i] + d[i] * along);
+            let gap = (piece.field)(p);
+            if gap < 0.006 {
+                *best = Some(Hit { region: piece.region, side, distance: along, local: p });
+                break;
+            }
+            along += (gap * 0.9).max(0.004);
+        }
+    }
+}
+
+/// Where a ray enters and leaves a box.
+fn clip(o: P, d: P, min: P, max: P) -> Option<(f32, f32)> {
+    let (mut near, mut far) = (0.0f32, f32::MAX);
+    for i in 0..3 {
+        let inverse = 1.0 / if d[i].abs() < 1e-9 { 1e-9 } else { d[i] };
+        let (a, b) = ((min[i] - o[i]) * inverse, (max[i] - o[i]) * inverse);
+        near = near.max(a.min(b));
+        far = far.min(a.max(b));
+    }
+    (near <= far).then_some((near, far))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rest() -> Pose {
+        Pose::new([0.0; 2], [0.0; 2])
+    }
+
+    #[test]
+    fn a_ray_from_the_right_finds_the_right_touch_plate() {
+        let hit = pick(&rest(), [40.0, -7.9, 0.0], [-1.0, 0.0, 0.0]).expect("the cup is in the way");
+        assert_eq!((hit.region, hit.side), (Region::Plate, Side::Right));
+    }
+
+    #[test]
+    fn a_ray_from_the_left_finds_the_left_touch_plate() {
+        let hit = pick(&rest(), [-40.0, -7.9, 0.0], [1.0, 0.0, 0.0]).expect("the cup is in the way");
+        assert_eq!((hit.region, hit.side), (Region::Plate, Side::Left));
+    }
+
+    #[test]
+    fn opening_the_cushion_uncovers_the_driver() {
+        // Look at the inside of the right cup from between the cups.
+        let (from, dir) = ([0.0, -6.6, 0.0], [0.985, -0.174, 0.0]);
+        let closed = pick(&rest(), from, dir).expect("the cushion's fabric");
+        assert_eq!(closed.region, Region::Fabric);
+        let open = Pose::new([0.0; 2], [-1.9, 0.0]);
+        assert_eq!(pick(&open, from, dir).map(|hit| hit.region), Some(Region::Driver));
+    }
+
+    #[test]
+    fn the_crown_is_on_top_and_the_sky_is_empty() {
+        let hit = pick(&rest(), [0.0, 40.0, 0.0], [0.0, -1.0, 0.0]).expect("the headband");
+        assert_eq!(hit.region, Region::Crown);
+        assert_eq!(pick(&rest(), [0.0, 40.0, 0.0], [0.0, 1.0, 0.0]), None);
+    }
+
+    #[test]
+    fn swiveling_flat_turns_the_plate_to_the_front() {
+        let flat = Pose::new([std::f32::consts::FRAC_PI_2; 2], [0.0; 2]);
+        let m = flat.cups[0];
+        // The cup's outward axis now points at the viewer.
+        assert!((m[10] - 1.0).abs() < 1e-3, "{m:?}");
+    }
+}

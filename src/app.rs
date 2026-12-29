@@ -1,0 +1,590 @@
+//! The app's state, and everything that changes it: the headset's reports, the controls and the
+//! pointer on the 3D stage.
+
+use std::cell::Cell;
+
+use rune::{Drag, LineCap, Live, LiveShape, Phase, PointerEvent, PopupItem, PopupMenu, Shape, Tx};
+
+use crate::bluetooth::{Event, Link, Paired, Request};
+use crate::model::{Hit, P, Region, Side};
+use crate::protocol::{Command, Headset, Noise, NoiseMode, Optimizer};
+use crate::scene::{Scene, View, Waves};
+use crate::tray::MenuBar;
+
+pub enum Status {
+    /// Finding out what's there.
+    Starting,
+    Denied,
+    /// No headset is connected. The last one that failed to connect, if any.
+    Waiting {
+        paired: Vec<Paired>,
+        failed: Option<String>,
+    },
+    Connecting(String),
+    Connected(Box<Headset>),
+}
+
+/// What a label on the stage does when it's pressed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// Switches the noise mode, as the button does.
+    Noise,
+    /// Opens or closes a cushion.
+    Cushion(Side),
+    /// Turns the touch panel on or off.
+    Touch,
+    Flat,
+    Charge,
+}
+
+/// A label tied to a point on the model.
+pub struct Spot {
+    pub action: Action,
+    side: Side,
+    point: P,
+    normal: P,
+    /// From the point to the label, in points. Left of it when negative.
+    pub reach: [f32; 2],
+    pub at: Live<[f32; 2]>,
+    pub opacity: Live<f32>,
+    /// Whether it faces the camera, and can be pressed.
+    pub shown: bool,
+    /// How far it has faded in, whatever its angle.
+    sight: f32,
+}
+
+enum Gesture {
+    None,
+    /// Turning the model. The last pointer position, and what a click would hit.
+    Orbit {
+        last: [f32; 2],
+        hit: Option<Hit>,
+    },
+    /// A finger on the touch panel, from the volume it started at.
+    Touch {
+        volume: Option<u8>,
+        at: [f32; 2],
+    },
+}
+
+pub struct State {
+    pub scene: Scene,
+    pub status: Status,
+    link: Option<Link>,
+    menu_bar: Option<MenuBar>,
+    pub spots: Vec<Spot>,
+    /// The lines from the labels to the model.
+    pub leaders: LiveShape,
+    gesture: Gesture,
+    /// A short message over the stage, and when it goes.
+    pub toast: Option<(String, f64)>,
+    clock: f64,
+    /// The stage's size and the appearance, as the view last laid them out.
+    pub stage: Cell<[f32; 2]>,
+    pub dark: Cell<bool>,
+    noise_seen: Option<NoiseMode>,
+}
+
+/// The outline angle of the noise button, as in `model/sdf.rs`.
+const NOISE_BUTTON: f32 = 226.0;
+
+impl Default for State {
+    fn default() -> State {
+        let spot = |action, side, point, normal, reach| Spot {
+            action,
+            side,
+            point,
+            normal,
+            reach,
+            at: Live::new([0.0; 2]),
+            opacity: Live::new(0.0),
+            shown: false,
+            sight: 0.0,
+        };
+        let (sin, cos) = NOISE_BUTTON.to_radians().sin_cos();
+        let button = [3.78 * cos, 4.58 * sin, 0.72];
+        State {
+            scene: Scene::default(),
+            status: Status::Starting,
+            link: None,
+            menu_bar: None,
+            spots: vec![
+                spot(Action::Noise, Side::Left, button, [cos, sin, 0.0], [-46.0, 40.0]),
+                spot(Action::Touch, Side::Right, [-0.9, -1.0, 2.40], [0.0, 0.0, 1.0], [74.0, 30.0]),
+                spot(Action::Cushion(Side::Left), Side::Left, [-1.6, 2.6, -2.45], [0.0, 0.0, -1.0], [44.0, -58.0]),
+                spot(Action::Cushion(Side::Right), Side::Right, [-1.6, 2.6, -2.45], [0.0, 0.0, -1.0], [-44.0, -58.0]),
+                spot(Action::Flat, Side::Right, [-0.7, 6.1, 1.05], [0.0, 0.0, 1.0], [50.0, -34.0]),
+                spot(Action::Charge, Side::Right, [-0.65, -4.5, 0.62], [0.0, -1.0, 0.0], [54.0, 40.0]),
+            ],
+            leaders: LiveShape::new(Shape::new()),
+            gesture: Gesture::None,
+            toast: None,
+            clock: 0.0,
+            stage: Cell::new(crate::ui::STAGE_SIZE),
+            dark: Cell::new(true),
+            noise_seen: None,
+        }
+    }
+}
+
+impl State {
+    /// Connects the app to the world, once its window is up.
+    pub fn attach(&mut self, link: Option<Link>, menu_bar: Option<MenuBar>) {
+        self.link = link;
+        self.menu_bar = menu_bar;
+        self.follow();
+    }
+
+    pub fn headset(&self) -> Option<&Headset> {
+        match &self.status {
+            Status::Connected(headset) => Some(headset),
+            _ => None,
+        }
+    }
+
+    /// Takes in what the link has to say.
+    pub fn hear(&mut self, event: Event) {
+        self.status = match event {
+            Event::Denied => Status::Denied,
+            Event::Waiting(paired) => Status::Waiting { paired, failed: None },
+            Event::Connecting(name) => Status::Connecting(name),
+            Event::Failed(name) => {
+                let paired = match std::mem::replace(&mut self.status, Status::Starting) {
+                    Status::Waiting { paired, .. } => paired,
+                    _ => Vec::new(),
+                };
+                Status::Waiting { paired, failed: Some(name) }
+            }
+            Event::State(headset) => {
+                if let Some(color) = headset.color {
+                    self.scene.finish.target = if color.is_light() { 1.0 } else { 0.0 };
+                }
+                Status::Connected(headset)
+            }
+        };
+        self.follow();
+    }
+
+    /// Brings the stage and the menu bar in line with the headset.
+    fn follow(&mut self) {
+        if let Some(menu_bar) = &mut self.menu_bar {
+            menu_bar.show(match &self.status {
+                Status::Connected(headset) => Some(headset),
+                _ => None,
+            });
+        }
+        let mode = self.headset().and_then(|headset| headset.noise).map(|noise| noise.mode);
+        self.scene.presence.target = if self.headset().is_some() { 1.0 } else { 0.0 };
+        let waves = match self.headset().and_then(|headset| Some((headset.noise?, headset.ambient_max))) {
+            None => Waves::None,
+            Some((noise, max)) => match noise.mode {
+                NoiseMode::Off => Waves::None,
+                NoiseMode::Canceling => Waves::Canceled,
+                NoiseMode::Wind => Waves::Wind,
+                NoiseMode::Ambient => Waves::Through(f32::from(noise.level) / f32::from(max.max(1))),
+            },
+        };
+        self.scene.set_waves(waves);
+        if let (Some(now), Some(before)) = (mode, self.noise_seen)
+            && now != before
+        {
+            self.say(mode_name(now));
+        }
+        self.noise_seen = mode;
+    }
+
+    /// Makes a change: on screen now, on the headset as soon as it answers.
+    pub fn send(&mut self, command: Command) {
+        let Status::Connected(headset) = &mut self.status else { return };
+        command.apply(headset);
+        if let Some(link) = &self.link {
+            link.send(Request::Command(command));
+        }
+        self.follow();
+    }
+
+    pub fn request(&mut self, request: Request) {
+        if let Some(link) = &self.link {
+            link.send(request);
+        }
+    }
+
+    pub fn change_noise(&mut self, change: impl FnOnce(&mut Noise)) {
+        if let Some(mut noise) = self.headset().and_then(|headset| headset.noise) {
+            change(&mut noise);
+            self.send(Command::Noise(noise));
+        }
+    }
+
+    pub fn set_mode(&mut self, mode: NoiseMode) {
+        // Not every model has every mode the menus list.
+        if self.headset().is_some_and(|headset| headset.noise_modes().contains(&mode)) {
+            self.change_noise(|noise| noise.mode = mode);
+        }
+    }
+
+    /// Steps through the modes as the headset's own button does.
+    fn next_mode(&mut self) {
+        self.change_noise(|noise| {
+            noise.mode = match noise.mode {
+                NoiseMode::Canceling | NoiseMode::Wind => NoiseMode::Ambient,
+                NoiseMode::Ambient => NoiseMode::Off,
+                NoiseMode::Off => NoiseMode::Canceling,
+            }
+        });
+    }
+
+    fn say(&mut self, text: impl Into<String>) {
+        self.toast = Some((text.into(), self.clock + 1.6));
+    }
+
+    pub fn act(&mut self, action: Action) {
+        match action {
+            Action::Noise => {
+                self.scene.look(View::Buttons);
+                self.next_mode();
+            }
+            Action::Cushion(side) => {
+                let open = (self.scene.open != Some(side)).then_some(side);
+                self.scene.set_open(open);
+            }
+            Action::Touch => {
+                if let Some(on) = self.headset().and_then(|headset| headset.touch) {
+                    self.send(Command::Touch(!on));
+                    self.say(if on { "Touch Panel Off" } else { "Touch Panel On" });
+                }
+                self.scene.look(View::Right);
+            }
+            Action::Flat => self.scene.set_flat(!self.scene.flat),
+            Action::Charge => {
+                self.scene.look(View::Port);
+                if let Some(battery) = self.headset().and_then(Headset::charge) {
+                    self.say(format!("{}% Charged", battery.level));
+                }
+            }
+        }
+    }
+
+    // ---- The pointer on the stage ----
+
+    /// Whether pressing a piece of the model does something.
+    fn responds(&self, region: Region, side: Side) -> bool {
+        use Region::*;
+        match region {
+            Cushion | Fabric | Driver | Yoke | Arm | UsbPort | UsbRing | Crown | Pad => true,
+            Plate => side == Side::Right && self.headset().is_some_and(|headset| headset.volume.is_some()),
+            NoiseButton => self.headset().is_some_and(|headset| headset.noise.is_some()),
+            PowerButton => self.headset().is_some(),
+            Shell | Lip | JackRing | Jack | Spring => false,
+        }
+    }
+
+    pub fn hover(&mut self, event: PointerEvent, tx: &mut Tx) {
+        if event.pressing {
+            return;
+        }
+        let hit = self.scene.pick([event.x, event.y], [event.w, event.h]);
+        let over = hit.map(|hit| (hit.region, hit.side)).filter(|(region, side)| self.responds(*region, *side));
+        if over == self.scene.hover {
+            tx.live_only();
+        } else {
+            self.scene.point_at(over);
+        }
+    }
+
+    pub fn leave(&mut self) {
+        if !matches!(self.gesture, Gesture::Touch { .. }) {
+            self.scene.point_at(None);
+        }
+    }
+
+    pub fn drag(&mut self, drag: &mut Drag, tx: &mut Tx) {
+        let at = [drag.x, drag.y];
+        match drag.phase {
+            Phase::Down => self.press(at, [drag.w, drag.h], drag.clicks),
+            Phase::Move => self.pull(at, [drag.dx, drag.dy]),
+            Phase::Up => {
+                let still = drag.dx.hypot(drag.dy) < 4.0;
+                self.release([drag.dx, drag.dy], still && !drag.cancelled, at, tx);
+            }
+        }
+    }
+
+    fn press(&mut self, at: [f32; 2], size: [f32; 2], clicks: u32) {
+        if clicks == 2 && self.scene.hover.is_none() {
+            self.scene.set_open(None);
+        }
+        let hit = self.scene.pick(at, size);
+        match hit {
+            Some(hit) if hit.region == Region::Plate && self.responds(hit.region, hit.side) => {
+                let on_plate = [hit.local[0], hit.local[1]];
+                self.scene.touch(on_plate);
+                self.gesture = Gesture::Touch { volume: self.headset().and_then(|headset| headset.volume), at: on_plate };
+                return;
+            }
+            Some(hit) if matches!(hit.region, Region::NoiseButton | Region::PowerButton) => self.scene.push(Some(hit.region)),
+            _ => {}
+        }
+        self.gesture = Gesture::Orbit { last: at, hit };
+    }
+
+    fn pull(&mut self, at: [f32; 2], [dx, dy]: [f32; 2]) {
+        match &mut self.gesture {
+            Gesture::None => {}
+            Gesture::Orbit { last, .. } => {
+                let moved = [at[0] - last[0], at[1] - last[1]];
+                *last = at;
+                self.scene.orbit(moved[0], moved[1]);
+            }
+            // Up and down is volume, as on the real thing.
+            Gesture::Touch { volume: Some(start), .. } if dy.abs() > dx.abs() => {
+                let level = (f32::from(*start) - dy / 9.0).round().clamp(0.0, 30.0) as u8;
+                if self.headset().and_then(|headset| headset.volume) != Some(level) {
+                    self.send(Command::Volume(level));
+                    self.say(format!("Volume {level}"));
+                }
+            }
+            Gesture::Touch { .. } => {}
+        }
+    }
+
+    fn release(&mut self, [dx, dy]: [f32; 2], click: bool, at: [f32; 2], tx: &mut Tx) {
+        self.scene.push(None);
+        match std::mem::replace(&mut self.gesture, Gesture::None) {
+            Gesture::Touch { at, .. } if click => {
+                self.scene.touch(at);
+                let playing = self.headset().and_then(|headset| headset.playing).unwrap_or(false);
+                self.send(if playing { Command::Pause } else { Command::Play });
+                self.say(if playing { "Pause" } else { "Play" });
+            }
+            // A swipe forward or back changes the track.
+            Gesture::Touch { .. } if dx.abs() > 40.0 && dx.abs() > dy.abs() * 1.5 => {
+                self.send(if dx > 0.0 { Command::Next } else { Command::Previous });
+                self.say(if dx > 0.0 { "Next Track" } else { "Previous Track" });
+            }
+            Gesture::Orbit { hit: Some(hit), .. } if click => self.click(hit, at, tx),
+            _ => {}
+        }
+    }
+
+    fn click(&mut self, hit: Hit, at: [f32; 2], tx: &mut Tx) {
+        use Region::*;
+        if !self.responds(hit.region, hit.side) {
+            return;
+        }
+        match hit.region {
+            Cushion | Fabric | Driver => self.act(Action::Cushion(hit.side)),
+            Yoke | Arm => self.act(Action::Flat),
+            NoiseButton => self.next_mode(),
+            PowerButton => self.power_menu([at[0], at[1]], tx),
+            UsbPort | UsbRing => self.act(Action::Charge),
+            Crown | Pad => self.scene.set_open(None),
+            Plate | Shell | Lip | JackRing | Jack | Spring => {}
+        }
+    }
+
+    /// The native menu behind the power button.
+    pub fn power_menu(&mut self, at: [f32; 2], tx: &mut Tx) {
+        let Some(headset) = self.headset() else { return };
+        let mut menu = PopupMenu::new().item(PopupItem::new("disconnect", "Disconnect from This Mac").symbol("wifi.slash"));
+        if headset.turns_off() {
+            menu = menu.separator().item(PopupItem::new("off", format!("Turn Off {}", headset.model)).symbol("power"));
+        }
+        let anchor = rune::PointerPress { x: at[0], y: at[1] };
+        tx.popup_menu(menu, anchor, |s: &mut State, picked, _| match picked {
+            Some("disconnect") => s.request(Request::Disconnect),
+            Some("off") => s.send(Command::PowerOff),
+            _ => {}
+        });
+    }
+
+    // ---- Time ----
+
+    /// Runs at the start of every frame. True when the view has something new to show.
+    pub fn tick(&mut self, now: f64, tx: &mut Tx) -> bool {
+        // After a rest the clock jumps; the stage picks up where it was.
+        let passed = (now - self.clock) as f32;
+        self.clock = now;
+        self.scene.step(if passed > 0.1 { 1.0 / 60.0 } else { passed });
+        let mut changed = self.place_labels(1.0 - (-14.0 * passed.clamp(0.008, 0.1)).exp());
+        if let Some((_, until)) = &self.toast {
+            if now >= *until {
+                self.toast = None;
+                changed = true;
+            } else {
+                tx.wake_at(*until);
+            }
+        }
+        changed
+    }
+
+    /// Moves the labels with the model. True when one came or went.
+    ///
+    /// `fade` is how much of the way each goes toward showing or hiding, from 0 to 1.
+    pub fn place_labels(&mut self, fade: f32) -> bool {
+        let size = self.stage.get();
+        let ink = if self.dark.get() { rune::Color::WHITE } else { rune::Color::BLACK };
+        let mut lines = Shape::new();
+        let mut changed = false;
+        let offered: Vec<bool> = self.spots.iter().map(|spot| self.offers(spot.action)).collect();
+        for (spot, offered) in self.spots.iter_mut().zip(offered) {
+            let (at, facing) = self.scene.project(spot.side, spot.point, spot.normal, size);
+            let label = [at[0] + spot.reach[0], at[1] + spot.reach[1]];
+            let inside = {
+                // Whole on the stage, and clear of the title and the dock.
+                let (near, far) = if spot.reach[0] < 0.0 { (100.0, 10.0) } else { (10.0, 100.0) };
+                label[0] > near && label[0] < size[0] - far && label[1] > 60.0 && label[1] < size[1] - 110.0
+            };
+            let facing = ((facing - 0.28) / 0.22).clamp(0.0, 1.0);
+            let shows = offered && inside && facing > 0.0 && self.scene.sees(spot.side, spot.point, at, size);
+            // It fades rather than blinks as something passes in front.
+            spot.sight += (f32::from(u8::from(shows)) - spot.sight) * fade;
+            if (spot.sight - spot.sight.round()).abs() < 0.02 {
+                spot.sight = spot.sight.round();
+            }
+            let opacity = spot.sight * facing;
+            spot.at.set(label);
+            spot.opacity.set(opacity);
+            changed |= spot.shown != (opacity > 0.5);
+            spot.shown = opacity > 0.5;
+            if opacity > 0.0 {
+                let ink = ink.alpha(0.55 * opacity);
+                let elbow = [label[0] - 12.0 * spot.reach[0].signum(), label[1]];
+                lines = lines.stroke(vec![at, elbow, label], 1.0, ink).line(at, [at[0] + 0.01, at[1]], 5.0, LineCap::Round, ink);
+            }
+        }
+        self.leaders.set(lines);
+        changed
+    }
+
+    /// Whether a label has anything to do right now.
+    fn offers(&self, action: Action) -> bool {
+        let headset = self.headset();
+        match action {
+            Action::Noise => headset.is_some_and(|headset| headset.noise.is_some()),
+            Action::Touch => headset.is_some_and(|headset| headset.touch.is_some()),
+            Action::Charge => headset.is_some_and(|headset| headset.charge().is_some()),
+            Action::Cushion(side) => !self.scene.flat && self.scene.open.is_none_or(|open| open == side),
+            Action::Flat => self.scene.open.is_none(),
+        }
+    }
+
+    pub fn optimizing(&self) -> bool {
+        self.headset().and_then(|headset| headset.optimizer).is_some_and(|state| state != Optimizer::Idle)
+    }
+}
+
+pub fn mode_name(mode: NoiseMode) -> &'static str {
+    match mode {
+        NoiseMode::Canceling => "Noise Canceling",
+        NoiseMode::Wind => "Wind Reduction",
+        NoiseMode::Ambient => "Ambient Sound",
+        NoiseMode::Off => "Noise Control Off",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::demo;
+
+    fn state(scene: &str) -> State {
+        let mut state = State::default();
+        let (_, set) = demo::SCENES.iter().find(|(name, _)| *name == scene).expect("a known scene");
+        set(&mut state);
+        state
+    }
+
+    /// Where a point of a cup is on the stage.
+    fn on_stage(s: &State, side: Side, point: P) -> [f32; 2] {
+        s.scene.project(side, point, [0.0, 0.0, 1.0], s.stage.get()).0
+    }
+
+    fn click(s: &mut State, at: [f32; 2]) {
+        let size = s.stage.get();
+        s.press(at, size, 1);
+        s.release([0.0; 2], true, at, &mut Tx::default());
+    }
+
+    #[test]
+    fn dragging_up_the_touch_panel_turns_the_volume_up() {
+        let mut s = state("right");
+        let at = on_stage(&s, Side::Right, [0.0, -0.3, 2.36]);
+        let (size, before) = (s.stage.get(), s.scene.yaw.target);
+        s.press(at, size, 1);
+        s.pull([at[0], at[1] - 45.0], [0.0, -45.0]);
+        assert_eq!(s.headset().and_then(|h| h.volume), Some(22), "five steps up from 17");
+        assert_eq!(s.scene.yaw.target, before, "and the model stays put");
+    }
+
+    #[test]
+    fn swiping_the_touch_panel_skips_and_tapping_pauses() {
+        let mut s = state("right");
+        let at = on_stage(&s, Side::Right, [0.0, -0.3, 2.36]);
+        let size = s.stage.get();
+        s.press(at, size, 1);
+        s.release([70.0, 5.0], false, at, &mut Tx::default());
+        assert_eq!(s.toast.as_ref().map(|t| t.0.as_str()), Some("Next Track"));
+        click(&mut s, at);
+        assert_eq!(s.headset().and_then(|h| h.playing), Some(false));
+    }
+
+    #[test]
+    fn dragging_anywhere_else_turns_the_model() {
+        let mut s = state("hero");
+        let before = s.scene.yaw.target;
+        let size = s.stage.get();
+        s.press([20.0, 300.0], size, 1);
+        s.pull([80.0, 300.0], [60.0, 0.0]);
+        assert!(s.scene.yaw.target > before);
+    }
+
+    #[test]
+    fn the_noise_button_steps_through_the_modes() {
+        let mut s = state("buttons");
+        let (sin, cos) = NOISE_BUTTON.to_radians().sin_cos();
+        let at = on_stage(&s, Side::Left, [3.82 * cos, 4.62 * sin, 0.72]);
+        let mode = |s: &State| s.headset().and_then(|h| h.noise).map(|n| n.mode);
+        for expected in [NoiseMode::Ambient, NoiseMode::Off, NoiseMode::Canceling] {
+            click(&mut s, at);
+            assert_eq!(mode(&s), Some(expected));
+        }
+    }
+
+    #[test]
+    fn clicking_a_cushion_opens_it_and_the_driver_closes_it() {
+        let mut s = state("hero");
+        let at = on_stage(&s, Side::Left, [-1.6, 2.6, -2.45]);
+        click(&mut s, at);
+        assert_eq!(s.scene.open, Some(Side::Left));
+        s.scene.settle();
+        let driver = on_stage(&s, Side::Left, [0.0, 0.0, -0.54]);
+        click(&mut s, driver);
+        assert_eq!(s.scene.open, None);
+    }
+
+    #[test]
+    fn the_model_works_without_a_headset_but_its_controls_do_not() {
+        let mut s = state("waiting");
+        s.act(Action::Flat);
+        assert!(s.scene.flat);
+        assert!(!s.responds(Region::NoiseButton, Side::Left));
+        assert!(!s.responds(Region::Plate, Side::Right));
+        s.set_mode(NoiseMode::Off);
+        assert!(s.headset().is_none());
+    }
+
+    #[test]
+    fn a_mode_the_headset_lacks_is_ignored() {
+        let mut s = state("xm6");
+        s.set_mode(NoiseMode::Wind);
+        assert_eq!(s.headset().and_then(|h| h.noise).map(|n| n.mode), Some(NoiseMode::Ambient));
+    }
+
+    #[test]
+    fn the_buttons_label_shows_in_its_view() {
+        let s = state("buttons");
+        let shown: Vec<Action> = s.spots.iter().filter(|spot| spot.shown).map(|spot| spot.action).collect();
+        assert!(shown.contains(&Action::Noise), "{shown:?}");
+    }
+}

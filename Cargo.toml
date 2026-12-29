@@ -1,0 +1,39 @@
+[package]
+name = "oto"
+version = "0.1.0"
+edition = "2024"
+description = "Control your Sony headphones from your Mac, through a 3D model you can touch"
+license = "MIT"
+repository = "https://github.com/tiagem/oto"
+publish = false
+
+[dependencies]
+# Every Rune crate must share the same git URL and revision.
+rune = { git = "https://github.com/anomalyco/rune", rev = "a0fe85fd88fafac697e5b502072a240e8b04ac69" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "a0fe85fd88fafac697e5b502072a240e8b04ac69" }
+rune-gpu = { git = "https://github.com/anomalyco/rune", rev = "a0fe85fd88fafac697e5b502072a240e8b04ac69" }
+bytemuck = { version = "1", features = ["derive"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = "0.3"
+objc2-core-bluetooth = "0.3"
+objc2-foundation = "0.3"
+objc2-io-bluetooth = "0.3"
+
+[profile.dev]
+opt-level = 1
+
+# build.rs meshes the 3D model, which is far too slow unoptimized.
+[profile.dev.build-override]
+opt-level = 3
+
+[profile.release.build-override]
+opt-level = 3
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+strip = true

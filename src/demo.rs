@@ -1,0 +1,108 @@
+//! States to look at without a headset, for snapshots: `oto --snap out.png --scene hero`.
+
+use crate::app::{Action, State};
+use crate::bluetooth::{Event, Paired};
+use crate::model::Side;
+use crate::protocol::{Bands, Battery, Dialect, Equalizer, Finish, Headset, Noise, NoiseMode, NoiseShape, Optimizer};
+use crate::scene::View;
+
+type Scene = (&'static str, fn(&mut State));
+
+fn xm3() -> Headset {
+    Headset {
+        firmware: Some("4.5.2".into()),
+        color: Some(Finish(0x01)),
+        battery: Some(Battery { level: 82, charging: false }),
+        codec: Some("AAC"),
+        noise: Some(Noise { mode: NoiseMode::Canceling, level: 12, voice: false, shape: NoiseShape::Wind }),
+        equalizer: Some(Equalizer { preset: 0xa0, bands: Bands::Five { bass: 3, bands: [4, 1, -2, 2, 5] } }),
+        dsee: Some(true),
+        surround: Some(0x00),
+        position: Some(0x00),
+        quality: Some(false),
+        power_off: Some(0x01),
+        button: Some(0x00),
+        touch: Some(true),
+        voice_guidance: Some(true),
+        volume: Some(17),
+        playing: Some(true),
+        optimizer: Some(Optimizer::Idle),
+        ..Headset::new("WH-1000XM3", Dialect::V1)
+    }
+}
+
+fn xm6() -> Headset {
+    let shape = NoiseShape::Adaptive { auto: 0, sensitivity: 0 };
+    Headset {
+        firmware: Some("3.1.5".into()),
+        color: Some(Finish(0x03)),
+        battery: Some(Battery { level: 64, charging: true }),
+        codec: Some("LDAC"),
+        noise: Some(Noise { mode: NoiseMode::Ambient, level: 14, voice: true, shape }),
+        equalizer: Some(Equalizer { preset: 0x16, bands: Bands::Ten([5, 4, 3, 1, 0, 0, 1, 2, 1, 0]) }),
+        dsee: Some(true),
+        quality: Some(true),
+        speak_to_chat: Some(false),
+        wear_pause: Some(true),
+        power_off: Some(0x10),
+        button: Some(0x02),
+        touch: Some(true),
+        volume: Some(12),
+        ..Headset::new("WH-1000XM6", Dialect::V2)
+    }
+}
+
+fn show(s: &mut State, headset: Headset) {
+    s.hear(Event::State(Box::new(headset)));
+    settle(s);
+}
+
+fn settle(s: &mut State) {
+    s.toast = None;
+    s.scene.settle();
+    s.place_labels(1.0);
+}
+
+pub const SCENES: &[Scene] = &[
+    ("hero", |s| show(s, xm3())),
+    ("ambient", |s| {
+        show(s, xm3());
+        s.set_mode(NoiseMode::Ambient);
+        settle(s);
+    }),
+    ("open", |s| {
+        show(s, xm3());
+        s.act(Action::Cushion(Side::Right));
+        settle(s);
+    }),
+    ("flat", |s| {
+        show(s, xm3());
+        s.act(Action::Flat);
+        settle(s);
+    }),
+    ("buttons", |s| {
+        show(s, xm3());
+        s.scene.look(View::Buttons);
+        settle(s);
+    }),
+    ("port", |s| {
+        show(s, xm3());
+        s.scene.look(View::Port);
+        settle(s);
+    }),
+    ("right", |s| {
+        show(s, xm3());
+        s.scene.look(View::Right);
+        settle(s);
+    }),
+    ("ldac", |s| show(s, Headset { codec: Some("LDAC"), quality: Some(true), ..xm3() })),
+    ("xm6", |s| show(s, xm6())),
+    ("waiting", |s| {
+        s.hear(Event::Waiting(vec![Paired { name: "WH-1000XM3".into(), address: "00-00-00-00-00-00".into() }]));
+        settle(s);
+    }),
+    ("denied", |s| {
+        s.hear(Event::Denied);
+        settle(s);
+    }),
+];

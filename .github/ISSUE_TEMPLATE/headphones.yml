@@ -1,0 +1,41 @@
+name: Headphone report
+description: Tell us how Oto works with your headphones, also when it all works.
+title: "[Headphones]: "
+labels: [headphones]
+body:
+  - type: input
+    id: model
+    attributes:
+      label: Model
+      placeholder: WH-1000XM5
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware
+      description: At the bottom of Oto's panel, or in the phone app.
+      placeholder: 4.5.2
+  - type: dropdown
+    id: result
+    attributes:
+      label: How did it go?
+      options:
+        - Everything I tried works
+        - Some settings don't work
+        - It connects, but shows no settings
+        - It doesn't connect
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What works and what doesn't
+      placeholder: Noise control and the equalizer work. Speak-to-Chat doesn't show up.
+  - type: input
+    id: system
+    attributes:
+      label: macOS version and Mac
+      placeholder: macOS 26.2, M2 MacBook Air
+    validations:
+      required: true
