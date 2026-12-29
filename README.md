@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/icon-dark.png" />
-    <img src="docs/icon.png" alt="Oto's icon: headphones standing in still water, with the sun setting between their cups" width="128" />
+    <img src="docs/icon.png" alt="Oto's icon: one cup of black headphones seen from the side, edged in orange and blue light" width="128" />
   </picture>
 </p>
 

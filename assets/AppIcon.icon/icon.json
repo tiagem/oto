@@ -1,54 +1,36 @@
 {
-  "fill" : { "solid" : "display-p3:0.10000,0.05000,0.30000,1.00000" },
+  "fill-specializations" : [
+    {
+      "value" : {
+        "linear-gradient" : [ "srgb:0.99216,0.96863,0.92157,1.00000", "srgb:0.92157,0.85098,0.74118,1.00000" ],
+        "orientation" : { "start" : { "x" : 0.5, "y" : 0 }, "stop" : { "x" : 0.5, "y" : 1 } }
+      }
+    },
+    {
+      "appearance" : "dark",
+      "value" : {
+        "linear-gradient" : [ "srgb:0.17255,0.16471,0.18824,1.00000", "srgb:0.05098,0.04706,0.06275,1.00000" ],
+        "orientation" : { "start" : { "x" : 0.5, "y" : 0 }, "stop" : { "x" : 0.5, "y" : 1 } }
+      }
+    }
+  ],
   "groups" : [
     {
       "name" : "Headphones",
       "layers" : [
         {
           "name" : "headphones",
-          "glass" : false,
-          "image-name-specializations" : [
-            { "value" : "headphones-day.png" },
-            { "appearance" : "dark", "value" : "headphones-night.png" },
-            { "appearance" : "tinted", "value" : "headphones-night.png" }
-          ]
-        }
-      ],
-      "shadow" : { "kind" : "none", "opacity" : 0.5 },
-      "translucency" : { "enabled" : false, "value" : 0.5 }
-    },
-    {
-      "name" : "Sun and moon",
-      "layers" : [
-        {
-          "name" : "sun",
           "glass" : true,
           "image-name-specializations" : [
-            { "value" : "sun.svg" },
-            { "appearance" : "dark", "value" : "moon.png" },
-            { "appearance" : "tinted", "value" : "disc.svg" }
+            { "value" : "headphones-light.png" },
+            { "appearance" : "dark", "value" : "headphones-dark.png" },
+            { "appearance" : "tinted", "value" : "headphones-clear.png" }
           ]
         }
       ],
-      "shadow" : { "kind" : "none", "opacity" : 0.5 },
-      "translucency" : { "enabled" : false, "value" : 0.5 }
-    },
-    {
-      "name" : "Sea and sky",
-      "layers" : [
-        {
-          "name" : "sea",
-          "glass" : false,
-          "image-name-specializations" : [
-            { "value" : "sea-day.png" },
-            { "appearance" : "dark", "value" : "sea-night.png" },
-            { "appearance" : "tinted", "value" : "sea-night.png" }
-          ]
-        }
-      ],
-      "shadow" : { "kind" : "none", "opacity" : 0.5 },
+      "shadow" : { "kind" : "neutral", "opacity" : 0.55 },
       "translucency" : { "enabled" : false, "value" : 0.5 }
     }
   ],
-  "supported-platforms" : { "squares" : ["macOS"] }
+  "supported-platforms" : { "squares" : [ "macOS" ] }
 }

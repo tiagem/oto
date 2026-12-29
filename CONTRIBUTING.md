@@ -44,9 +44,9 @@ Please don't add logos, brand names on the model, or files taken from a manufact
 
 ### Changing the icon
 
-Open `assets/AppIcon.icon` in Icon Composer, which comes with Xcode, then run `./scripts/icon.sh`. The icon follows the system: a sunset in the light appearance, the moon in the dark one.
+Open `assets/AppIcon.icon` in Icon Composer, which comes with Xcode, then run `./scripts/icon.sh`. It has a picture for the light appearance, one for the dark one, and a white one that macOS turns into glass or tints. The background stays separate, so the glass is see-through.
 
-Its layers are renders of the 3D model. To change those, edit `scripts/icon.py` and run `./scripts/icon.sh --render`. It needs [uv](https://docs.astral.sh/uv/), which fetches Blender, and takes about two minutes.
+The pictures are renders of the 3D model. To change them, edit `scripts/icon.py` and run `./scripts/icon.sh --render`. It needs [uv](https://docs.astral.sh/uv/), which fetches Blender, and takes about a minute.
 
 ## Pull requests
 
