@@ -1,0 +1,54 @@
+{
+  "fill" : { "solid" : "display-p3:0.10000,0.05000,0.30000,1.00000" },
+  "groups" : [
+    {
+      "name" : "Headphones",
+      "layers" : [
+        {
+          "name" : "headphones",
+          "glass" : false,
+          "image-name-specializations" : [
+            { "value" : "headphones-day.png" },
+            { "appearance" : "dark", "value" : "headphones-night.png" },
+            { "appearance" : "tinted", "value" : "headphones-night.png" }
+          ]
+        }
+      ],
+      "shadow" : { "kind" : "none", "opacity" : 0.5 },
+      "translucency" : { "enabled" : false, "value" : 0.5 }
+    },
+    {
+      "name" : "Sun and moon",
+      "layers" : [
+        {
+          "name" : "sun",
+          "glass" : true,
+          "image-name-specializations" : [
+            { "value" : "sun.svg" },
+            { "appearance" : "dark", "value" : "moon.png" },
+            { "appearance" : "tinted", "value" : "disc.svg" }
+          ]
+        }
+      ],
+      "shadow" : { "kind" : "none", "opacity" : 0.5 },
+      "translucency" : { "enabled" : false, "value" : 0.5 }
+    },
+    {
+      "name" : "Sea and sky",
+      "layers" : [
+        {
+          "name" : "sea",
+          "glass" : false,
+          "image-name-specializations" : [
+            { "value" : "sea-day.png" },
+            { "appearance" : "dark", "value" : "sea-night.png" },
+            { "appearance" : "tinted", "value" : "sea-night.png" }
+          ]
+        }
+      ],
+      "shadow" : { "kind" : "none", "opacity" : 0.5 },
+      "translucency" : { "enabled" : false, "value" : 0.5 }
+    }
+  ],
+  "supported-platforms" : { "squares" : ["macOS"] }
+}

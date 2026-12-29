@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="docs/icon.png" alt="Oto's icon: a headphone cup in glass with its copper driver inside" width="128" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/icon-dark.png" />
+    <img src="docs/icon.png" alt="Oto's icon: headphones standing in still water, with the sun setting between their cups" width="128" />
+  </picture>
 </p>
 
 <h1 align="center">Oto</h1>

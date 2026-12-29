@@ -38,9 +38,15 @@ cargo run -- --snap out.png --scene ambient --scale 2
 
 ### Changing the 3D model
 
-Edit `model/sdf.rs` and build. The mesh, the hit testing and the icon all come from there. `./scripts/icon.sh` draws the icon again.
+Edit `model/sdf.rs` and build. The mesh and the hit testing both come from there. `cargo run --release --example mesh -- DIR` writes the model as PLY files for other 3D software.
 
 Please don't add logos, brand names on the model, or files taken from a manufacturer.
+
+### Changing the icon
+
+Open `assets/AppIcon.icon` in Icon Composer, which comes with Xcode, then run `./scripts/icon.sh`. The icon follows the system: a sunset in the light appearance, the moon in the dark one.
+
+Its layers are renders of the 3D model. To change those, edit `scripts/icon.py` and run `./scripts/icon.sh --render`. It needs [uv](https://docs.astral.sh/uv/), which fetches Blender, and takes about two minutes.
 
 ## Pull requests
 
