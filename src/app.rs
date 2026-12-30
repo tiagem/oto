@@ -649,7 +649,12 @@ impl State {
             let label = [at[0] + spot.reach[0], at[1] + spot.reach[1]];
             let inside = {
                 // Whole on the stage, and clear of the title and the dock.
-                let (near, far) = if spot.reach[0] < 0.0 { (130.0, 10.0) } else { (10.0, 100.0) };
+                let (near, far) = match spot.action {
+                    // The longest one, more so in Portuguese.
+                    Action::Noise => (175.0, 10.0),
+                    _ if spot.reach[0] < 0.0 => (130.0, 10.0),
+                    _ => (10.0, 100.0),
+                };
                 label[0] > left + near && label[0] < size[0] - far && label[1] > 60.0 && label[1] < size[1] - 110.0
             };
             // All there or gone, never left faint. The gap keeps it from flickering at the edge.

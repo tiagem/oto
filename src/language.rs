@@ -132,7 +132,7 @@ mod tests {
         for state in [Optimizer::Idle, Optimizer::MeasuringFit, Optimizer::MeasuringPressure, Optimizer::Finishing] {
             tr(ui::optimizer_label(state));
         }
-        let choices: [&[(u8, &str)]; 7] = [
+        let choices: [&[(u8, &str)]; 8] = [
             &sony::PRESETS,
             &sony::SURROUND,
             &sony::SOUND_POSITION,
@@ -140,6 +140,7 @@ mod tests {
             &sony::POWER_OFF_WORN,
             &sony::BUTTON_ACTION,
             &sony::BUTTON_CYCLE,
+            &sony::PRIORITY,
         ];
         for (_, name) in choices.into_iter().flatten() {
             tr(name);
