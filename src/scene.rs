@@ -200,7 +200,7 @@ impl Scene {
             View::Right => (1.30, 0.06, 46.0, [3.0, -6.2, 0.0]),
             View::Buttons => (-2.45, -0.04, 38.0, [-4.6, -7.8, -1.0]),
             View::Port => (2.35, -0.52, 38.0, [4.4, -9.2, -0.6]),
-            View::Inside(side) => (std::f32::consts::PI - 0.42 * side.sign(), 0.12, 54.0, [3.0 * side.sign(), -5.6, 0.0]),
+            View::Inside(side) => (std::f32::consts::PI - 0.42 * side.sign(), 0.12, 56.0, [4.6 * side.sign(), -5.6, 0.0]),
             View::Flat => (0.0, 0.10, 62.0, CENTER),
         };
         // Take the short way around.
@@ -231,7 +231,7 @@ impl Scene {
         for side in Side::BOTH {
             let open = self.open == Some(side);
             self.swivel[side.index()].target = if self.flat || open { 1.52 } else { 0.0 };
-            self.door[side.index()].target = if open { -1.95 } else { 0.0 };
+            self.door[side.index()].target = if open { 2.5 } else { 0.0 };
         }
     }
 
@@ -264,7 +264,8 @@ impl Scene {
     }
 
     fn poses(&self) -> Pose {
-        Pose::new(self.swivel.map(|g| g.value), self.door.map(|g| g.value))
+        // A cushion swinging shut stops at the cup instead of springing into it.
+        Pose::new(self.swivel.map(|g| g.value), self.door.map(|g| g.value.max(0.0)))
     }
 
     /// The camera's position and its right, up and forward axes.
@@ -416,5 +417,26 @@ mod tests {
         let frames = (0..3000).take_while(|_| scene.step(1.0 / 120.0)).count();
         assert!((120..1500).contains(&frames), "{frames}");
         assert!(!scene.animating());
+    }
+
+    #[test]
+    fn cushions_never_pass_through_the_headphones() {
+        for side in Side::BOTH {
+            let mut scene = Scene::default();
+            let closed = model::overlap(&scene.poses(), side);
+            let mut worst = (0.0f32, 0);
+            // Open it, then close it again.
+            for (phase, open) in [(0, Some(side)), (1000, None)] {
+                scene.set_open(open);
+                for frame in 0..180 {
+                    scene.step(1.0 / 60.0);
+                    let deep = model::overlap(&scene.poses(), side);
+                    if deep > worst.0 {
+                        worst = (deep, phase + frame);
+                    }
+                }
+            }
+            assert!(worst.0 < closed + 0.05, "{side:?}: {worst:?}, {closed} when closed");
+        }
     }
 }

@@ -86,6 +86,28 @@ pub fn pick(pose: &Pose, origin: P, dir: P) -> Option<Hit> {
     })
 }
 
+/// How deep the cushion on `side` reaches into the rest of the model, in centimeters.
+#[cfg(test)]
+pub fn overlap(pose: &Pose, side: Side) -> f32 {
+    const STEP: f32 = 0.2;
+    let cushion = &pose.cushions[side.index()];
+    let mut deepest = 0.0f32;
+    for piece in pieces().iter().filter(|piece| piece.part == Part::Cushion) {
+        let count: [usize; 3] = std::array::from_fn(|i| ((piece.max[i] - piece.min[i]) / STEP) as usize + 1);
+        for i in 0..count[0] * count[1] * count[2] {
+            let at = [i % count[0], i / count[0] % count[1], i / count[0] / count[1]];
+            let p: P = std::array::from_fn(|axis| piece.min[axis] + at[axis] as f32 * STEP);
+            if (piece.field)(p) > 0.0 {
+                continue;
+            }
+            let world: P =
+                std::array::from_fn(|i| cushion[i] * p[0] + cushion[4 + i] * p[1] + cushion[8 + i] * p[2] + cushion[12 + i]);
+            deepest = deepest.max(-sdf::rest(world, &pose.cups, &pose.cushions[1 - side.index()]));
+        }
+    }
+    deepest
+}
+
 fn pick_part(part: Part, side: Side, matrix: &Matrix, origin: P, dir: P, best: &mut Option<Hit>) {
     let (o, d) = (into_local(matrix, origin), turn_local(matrix, dir));
     for piece in pieces().iter().filter(|piece| piece.part == part) {
@@ -145,7 +167,7 @@ mod tests {
         let (from, dir) = ([0.0, -6.6, 0.0], [0.985, -0.174, 0.0]);
         let closed = pick(&rest(), from, dir).expect("the cushion's fabric");
         assert_eq!(closed.region, Region::Fabric);
-        let open = Pose::new([0.0; 2], [-1.9, 0.0]);
+        let open = Pose::new([0.0; 2], [1.9, 0.0]);
         assert_eq!(pick(&open, from, dir).map(|hit| hit.region), Some(Region::Driver));
     }
 

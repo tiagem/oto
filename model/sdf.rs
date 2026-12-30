@@ -262,7 +262,11 @@ fn cup_solid(p: P, cushioned: bool) -> f32 {
         return far;
     }
     let cup = housing(p).min(plate(p)).min(yoke(p)).min(driver(p));
-    if cushioned { cup.min(cushion(p)).min(lip(p)).min(fabric(p)) } else { cup }
+    if cushioned { cup.min(cushion_solid(p)) } else { cup }
+}
+
+fn cushion_solid(p: P) -> f32 {
+    cushion(p).min(lip(p)).min(fabric(p))
 }
 
 /// Everything in world space at rest, for ambient occlusion.
@@ -271,6 +275,15 @@ pub fn solid(p: P, cushioned: bool) -> f32 {
     thread_local!(static CUPS: [Matrix; 2] = [cup_matrix(1.0, 0.0), cup_matrix(-1.0, 0.0)]);
     let cups = CUPS.with(|cups| cup_solid(into_local(&cups[0], p), cushioned).min(cup_solid(into_local(&cups[1], p), cushioned)));
     cups.min(crown(p)).min(pad(p)).min(arm(p)).min(spring(p))
+}
+
+/// Everything but one cushion, posed: both cups, the other cushion and the headband.
+#[cfg(test)]
+pub fn rest(p: P, cups: &[Matrix; 2], cushion: &Matrix) -> f32 {
+    let cup = |m| cup_solid(into_local(m, p), false);
+    let q = into_local(cushion, p);
+    let band = crown(p).min(pad(p)).min(arm(p)).min(spring(p));
+    cup(&cups[0]).min(cup(&cups[1])).min(cushion_solid(q)).min(band)
 }
 
 pub type Sdf = Box<dyn Fn(P) -> f32 + Send + Sync>;
