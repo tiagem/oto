@@ -36,6 +36,7 @@ cargo run -- --snap out.png --scene ambient --scale 2
 2. Add a test with bytes captured from a headset, or say where the layout comes from.
 3. Keep the value in `Headset` as an `Option`. It stays `None` until the headset reports it, and the interface only shows what's there.
 4. If its name doesn't say what it does, explain it in `src/help.rs`. The ⓘ shows up by itself.
+5. Let scripts reach it: add a property to `assets/Oto.sdef` and to the table in `src/scripting.rs`. A test checks that they match.
 
 ### Changing the 3D model
 

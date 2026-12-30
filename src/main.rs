@@ -9,6 +9,7 @@ mod prefs;
 mod protocol;
 mod render;
 mod scene;
+mod scripting;
 mod settings;
 mod shade;
 mod symbols;
@@ -51,6 +52,7 @@ fn main() {
         // Before the window opens, so it doesn't open in the wrong colors.
         handle.set_color_scheme(prefs::Prefs::load().theme);
     }
+    scripting::start(handle.clone());
     let mut started = false;
     app.on_ready(move |_| {
         // Once per launch, not per window; and never for a snapshot.

@@ -30,7 +30,7 @@ app="dist/Oto.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$app/Contents/MacOS/"
-cp assets/Assets.car assets/AppIcon.icns "$app/Contents/Resources/"
+cp assets/Assets.car assets/AppIcon.icns assets/Oto.sdef "$app/Contents/Resources/"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -47,6 +47,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppleScriptEnabled</key><true/>
+  <key>OSAScriptingDefinition</key><string>Oto.sdef</string>
   <key>NSBluetoothAlwaysUsageDescription</key><string>Oto uses Bluetooth to read and change your headphones' settings.</string>
 </dict>
 </plist>
