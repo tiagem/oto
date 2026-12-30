@@ -7,7 +7,7 @@ use crate::app::State;
 use crate::language::{Language, tr};
 use crate::prefs::Prefs;
 use crate::shade::Shade;
-use crate::ui::{BODY, HEADING, Look, SMALL, section, setting, switch};
+use crate::ui::{BODY, HEADING, Look, SMALL, push_button, section, setting, switch};
 
 const WIDTH: f32 = 460.0;
 /// The title and the window's buttons sit in the middle of this strip.
@@ -125,6 +125,15 @@ fn general(s: &State, look: &Look) -> Option<El> {
     if prefs.menu_bar {
         rows.push(switch("Battery Percentage", prefs.percentage, |s| s.prefer(|prefs| prefs.percentage = !prefs.percentage), look));
     }
+    let again = push_button("welcome-again", "Show Again", look)
+        // The name of the row isn't part of the button for a screen reader.
+        .label(format!("{}, {}", tr("Welcome Tour"), tr("Show Again")))
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            s.welcome_again();
+            // It would be in front of the tour.
+            tx.close_window();
+        });
+    rows.push(setting("Welcome Tour", again, look));
     section("general", "General", rows, look)
 }
 
@@ -150,4 +159,41 @@ pub fn open(s: &mut State, tx: &mut Tx) {
         None => s.settings = Some(tx.open_shared_window(window())),
     }
     s.check_login();
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::{Env, KeyEvent, Mods, Runtime};
+
+    use super::*;
+    use crate::demo;
+    use crate::welcome::{Progress, Step};
+
+    #[test]
+    fn the_welcome_can_be_seen_again_with_the_keyboard() {
+        let mut state = State::default();
+        demo::SCENES.iter().find(|(name, _)| *name == "hero").expect("a known scene").1(&mut state);
+        state.prefer(|prefs| (prefs.shade, prefs.welcome) = (Some(Shade::Green), Progress::Done));
+        let prefs = state.prefs;
+        let mut window = Runtime::new(state, view, (WIDTH, 900.0), Env::default());
+        window.frame(0.0);
+        let press = |window: &mut Runtime<State>, key| {
+            window.key(KeyEvent { key, mods: Mods::default() });
+            window.frame(0.0);
+        };
+        let reached = (0..40).any(|_| {
+            press(&mut window, Key::Tab);
+            window.elements().iter().any(|element| element.path.ends_with("/welcome-again") && element.focused)
+        });
+        assert!(reached, "Tab gets to it");
+        press(&mut window, Key::Text(" ".into()));
+        let step = |window: &Runtime<State>| window.state.welcome.as_ref().map(|welcome| welcome.step);
+        assert_eq!(step(&window), Some(Step::Hello));
+        assert_eq!(window.state.prefs, prefs, "nothing is forgotten, nor welcomed again at the next launch");
+        assert!(window.state.headset().is_some());
+        // With the tour already on, it stays where it is.
+        window.state.welcome_from(Step::Explore);
+        press(&mut window, Key::Text(" ".into()));
+        assert_eq!(step(&window), Some(Step::Explore));
+    }
 }

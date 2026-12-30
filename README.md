@@ -107,7 +107,7 @@ cd oto
 open dist/Oto.app
 ```
 
-The first build downloads [Rune](https://github.com/anomalyco/rune) with its history, so give it a few minutes. The first time you open Oto, it helps you allow Bluetooth and connect your headphones, and shows you around the model. **Help › Welcome to Oto** brings that back.
+The first build downloads [Rune](https://github.com/anomalyco/rune) with its history, so give it a few minutes. The first time you open Oto, it helps you allow Bluetooth and connect your headphones, and shows you around the model. **Help › Welcome to Oto** brings that back, and so does **Welcome Tour** in Settings.
 
 No headphones around? Look at it with sample data:
 

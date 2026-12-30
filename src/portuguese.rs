@@ -80,6 +80,8 @@ pub fn text(english: &str) -> Option<&str> {
         // The welcome.
         "Help" => "Ajuda",
         "Welcome to Oto" => "Boas-vindas ao Oto",
+        "Welcome Tour" => "Visita guiada",
+        "Show Again" => "Rever",
         "Skip" => "Saltar",
         "Step {} of {}" => "Passo {} de {}",
         "Your headphones, up close" => "Os seus auscultadores, de perto",

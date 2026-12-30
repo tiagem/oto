@@ -839,7 +839,7 @@ pub fn optimizer_label(state: Optimizer) -> &'static str {
     }
 }
 
-fn push_button(key: &str, label: &str, look: &Look) -> El {
+pub fn push_button(key: &str, label: &str, look: &Look) -> El {
     let label = tr(label);
     row()
         .key(key.to_owned())
