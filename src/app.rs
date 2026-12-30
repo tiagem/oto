@@ -8,6 +8,8 @@ use rune::{
 };
 
 use crate::bluetooth::{Event, Link, Paired, Request};
+use crate::language::{self, fill, tr};
+use crate::menus;
 use crate::model::{Generation, Hit, P, Region, Side};
 use crate::prefs::Prefs;
 use crate::protocol::{Command, Headset, Noise, NoiseMode, Optimizer};
@@ -179,6 +181,11 @@ impl State {
     fn adopt(&mut self) {
         if let Some(app) = &self.app {
             app.set_color_scheme(self.prefs.theme);
+            if language::adopt(self.prefs.language) {
+                // The menus were there before in the same shape, so they can't be refused.
+                app.set_menu(menus::items()).ok();
+            }
+            menus::name_standard_items();
             if !self.prefs.menu_bar {
                 self.menu_bar = None;
             } else if self.menu_bar.is_none() {
@@ -279,7 +286,7 @@ impl State {
         if let (Some(now), Some(before)) = (mode, self.noise_seen)
             && now != before
         {
-            self.say(mode_name(now));
+            self.say(tr(mode_name(now)));
         }
         self.noise_seen = mode;
     }
@@ -342,7 +349,7 @@ impl State {
             Action::Touch => {
                 if let Some(on) = self.headset().and_then(|headset| headset.touch) {
                     self.send(Command::Touch(!on));
-                    self.say(if on { "Touch Panel Off" } else { "Touch Panel On" });
+                    self.say(tr(if on { "Touch Panel Off" } else { "Touch Panel On" }));
                 }
                 self.scene.look(View::Right);
             }
@@ -350,7 +357,7 @@ impl State {
             Action::Charge => {
                 self.scene.look(View::Port);
                 if let Some(battery) = self.headset().and_then(Headset::charge) {
-                    self.say(format!("{}% Charged", battery.level));
+                    self.say(fill("{}% Charged", battery.level));
                 }
             }
         }
@@ -433,7 +440,7 @@ impl State {
                 let level = (f32::from(*start) - dy / 9.0).round().clamp(0.0, 30.0) as u8;
                 if self.headset().and_then(|headset| headset.volume) != Some(level) {
                     self.send(Command::Volume(level));
-                    self.say(format!("Volume {level}"));
+                    self.say(fill("Volume {}", level));
                 }
             }
             Gesture::Touch { .. } => {}
@@ -447,12 +454,12 @@ impl State {
                 self.scene.touch(at);
                 let playing = self.headset().and_then(|headset| headset.playing).unwrap_or(false);
                 self.send(if playing { Command::Pause } else { Command::Play });
-                self.say(if playing { "Pause" } else { "Play" });
+                self.say(tr(if playing { "Pause" } else { "Play" }));
             }
             // A swipe forward or back changes the track.
             Gesture::Touch { .. } if dx.abs() > 40.0 && dx.abs() > dy.abs() * 1.5 => {
                 self.send(if dx > 0.0 { Command::Next } else { Command::Previous });
-                self.say(if dx > 0.0 { "Next Track" } else { "Previous Track" });
+                self.say(tr(if dx > 0.0 { "Next Track" } else { "Previous Track" }));
             }
             Gesture::Orbit { hit: Some(hit), .. } if click => self.click(hit, at, tx),
             _ => {}
@@ -477,9 +484,9 @@ impl State {
     /// The native menu behind the power button.
     pub fn power_menu(&mut self, at: [f32; 2], tx: &mut Tx) {
         let Some(headset) = self.headset() else { return };
-        let mut menu = PopupMenu::new().item(PopupItem::new("disconnect", "Disconnect from This Mac").symbol("wifi.slash"));
+        let mut menu = PopupMenu::new().item(PopupItem::new("disconnect", tr("Disconnect from This Mac")).symbol("wifi.slash"));
         if headset.turns_off() {
-            menu = menu.separator().item(PopupItem::new("off", format!("Turn Off {}", headset.model)).symbol("power"));
+            menu = menu.separator().item(PopupItem::new("off", fill("Turn Off {}", &headset.model)).symbol("power"));
         }
         let anchor = rune::PointerPress { x: at[0], y: at[1] };
         tx.popup_menu(menu, anchor, |s: &mut State, picked, _| match picked {
@@ -569,6 +576,7 @@ impl State {
     }
 }
 
+/// In English, as the name of its help.
 pub fn mode_name(mode: NoiseMode) -> &'static str {
     match mode {
         NoiseMode::Canceling => "Noise Canceling",

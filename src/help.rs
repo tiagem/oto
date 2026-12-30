@@ -1,7 +1,18 @@
 //! What each setting does, in a sentence or two, for the names that don't say it themselves.
 
-/// The help for the setting called `name`, if it needs any.
+use crate::language::{self, Language};
+use crate::portuguese;
+
+/// The help for the setting whose English name is `name`, if it needs any.
 pub fn about(name: &str) -> Option<&'static str> {
+    let english = english(name)?;
+    Some(match language::current() {
+        Language::English => english,
+        Language::Portuguese => portuguese::about(name).unwrap_or_else(|| language::untranslated(english)),
+    })
+}
+
+fn english(name: &str) -> Option<&'static str> {
     Some(match name {
         // Noise control.
         "Noise Canceling" => "Blocks as much outside sound as possible.",

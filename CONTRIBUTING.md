@@ -37,6 +37,18 @@ cargo run -- --snap out.png --scene ambient --scale 2
 3. Keep the value in `Headset` as an `Option`. It stays `None` until the headset reports it, and the interface only shows what's there.
 4. If its name doesn't say what it does, explain it in `src/help.rs`. The ⓘ shows up by itself.
 
+### Changing or translating text
+
+The code has every text in English. `tr` turns it into the current language where it's shown, and `fill` does the same for a text with a value in it. Add the Portuguese to `src/portuguese.rs`; the tests fail if any is missing. Tables like `PRESETS` stay in English and are translated when shown.
+
+Add `-AppleLanguages "(pt-PT)"` to see Oto in Portuguese, and check that the text fits:
+
+```bash
+cargo run -- --snap out.png --scene hero --scale 2 -AppleLanguages "(pt-PT)"
+```
+
+For another language, add it to `Language` in `src/language.rs` and the choices in `src/settings.rs`, give it a file like `src/portuguese.rs`, and add what macOS says for Oto to `scripts/bundle.sh`.
+
 ### Changing the 3D model
 
 Edit `model/sdf.rs` and build. The mesh and the hit testing both come from there. `build.rs` then drops the triangles nobody can see; its constants say how much may change, so compare snapshots after touching them. `cargo run --release --example mesh -- DIR` writes the XM3 as PLY files for other 3D software. Append `xm4`, `xm5` or `xm6` after `DIR` to export another generation. Use `--scene xm3`, `--scene xm4`, `--scene xm5` or `--scene xm6` to check the models in the app.
@@ -56,4 +68,4 @@ The pictures are renders of the 3D model. To change them, edit `scripts/icon.py`
 - Say which headphones you tried it with, or that you didn't.
 - CI runs the formatter, the linter and the tests.
 
-Write code, comments and interface text in US English. By contributing you agree to license your work under the [MIT license](LICENSE).
+Write code, comments and interface text in US English, with the interface translated into European Portuguese too. By contributing you agree to license your work under the [MIT license](LICENSE).

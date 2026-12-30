@@ -4,6 +4,7 @@ use rune::{Color, ColorScheme, Cursor, Cx, El, Key, SharedWindowSpec, Titlebar, 
 use rune_kit::SegmentedControl;
 
 use crate::app::State;
+use crate::language::{Language, tr};
 use crate::prefs::Prefs;
 use crate::shade::Shade;
 use crate::ui::{BODY, HEADING, Look, SMALL, section, setting, switch};
@@ -13,7 +14,7 @@ const WIDTH: f32 = 460.0;
 const TITLEBAR: f32 = 44.0;
 
 pub fn window() -> SharedWindowSpec<State> {
-    SharedWindowSpec::new("settings", "Settings", (WIDTH, 500.0), view)
+    SharedWindowSpec::new("settings", tr("Settings"), (WIDTH, 500.0), view)
         .options(WindowOptions::default().resizable(false))
         .titlebar(Titlebar::new(TITLEBAR))
         .fit_content_height()
@@ -28,12 +29,12 @@ pub fn window() -> SharedWindowSpec<State> {
         .on_open_failed(|s, _, _| s.settings = None)
 }
 
-fn view(s: &State, cx: &mut Cx<State>) -> El {
+pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let look = Look::new(s.prefs.dark(cx.system_dark()));
     cx.help_look(look.help());
     let ground = if look.dark { Color::srgb(0x1e_1e20) } else { Color::srgb(0xf0_f0f2) };
     let title =
-        row().key("title").w_full().h(TITLEBAR).center().window_drag().child(text("Settings").font(HEADING).color(look.ink));
+        row().key("title").w_full().h(TITLEBAR).center().window_drag().child(text(tr("Settings")).font(HEADING).color(look.ink));
     let groups = col()
         .key("groups")
         .w_full()
@@ -49,9 +50,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
 fn appearance(prefs: &Prefs, look: &Look) -> Option<El> {
     const THEMES: [(ColorScheme, &str); 3] =
         [(ColorScheme::System, "System"), (ColorScheme::Light, "Light"), (ColorScheme::Dark, "Dark")];
-    let theme = SegmentedControl::new(&THEMES.map(|theme| theme.1), THEMES.iter().position(|theme| theme.0 == prefs.theme))
+    let theme = SegmentedControl::new(&THEMES.map(|theme| tr(theme.1)), THEMES.iter().position(|theme| theme.0 == prefs.theme))
         .key("theme")
-        .label("Theme")
+        .label(tr("Theme"))
         .fit()
         .on_pick(|s: &mut State, i, _| s.prefer(|prefs| prefs.theme = THEMES[i].0))
         .build(&look.kit);
@@ -63,7 +64,7 @@ fn model(prefs: &Prefs, look: &Look) -> Option<El> {
     let swatches = row()
         .key("shades")
         .role("radiogroup")
-        .label("Headphone Color")
+        .label(tr("Headphone Color"))
         .gap(8.0)
         .children(choices.map(|shade| swatch(shade, prefs.shade == shade, look)));
     let color = row()
@@ -76,8 +77,8 @@ fn model(prefs: &Prefs, look: &Look) -> Option<El> {
             col()
                 .grow(1.0)
                 .gap(2.0)
-                .child(text("Color").font(BODY).color(look.ink))
-                .child(text(prefs.shade.map_or("Same as Yours", Shade::name)).font(SMALL).color(look.soft())),
+                .child(text(tr("Color")).font(BODY).color(look.ink))
+                .child(text(tr(prefs.shade.map_or("Same as Yours", Shade::name))).font(SMALL).color(look.soft())),
         )
         .child(swatches);
     let rows = vec![
@@ -91,7 +92,7 @@ fn model(prefs: &Prefs, look: &Look) -> Option<El> {
 /// A color to pick. None is the headset's own, drawn half and half.
 fn swatch(shade: Option<Shade>, chosen: bool, look: &Look) -> El {
     const SIZE: f32 = 22.0;
-    let name = shade.map_or("Same as Yours", Shade::name);
+    let name = tr(shade.map_or("Same as Yours", Shade::name));
     let dot = el().size(SIZE, SIZE).radius(SIZE / 2.0).clip_rounded(SIZE / 2.0).border(1.0, look.ink.alpha(0.28));
     let dot = match shade {
         Some(shade) => dot.fill(Color::srgb(shade.swatch())),
@@ -116,7 +117,7 @@ fn swatch(shade: Option<Shade>, chosen: bool, look: &Look) -> El {
 
 fn general(s: &State, look: &Look) -> Option<El> {
     let prefs = &s.prefs;
-    let mut rows = Vec::new();
+    let mut rows = vec![setting("Language", language(prefs, look), look)];
     if let Some(on) = s.login {
         rows.push(switch("Open at Login", on, State::toggle_login, look));
     }
@@ -125,6 +126,21 @@ fn general(s: &State, look: &Look) -> Option<El> {
         rows.push(switch("Battery Percentage", prefs.percentage, |s| s.prefer(|prefs| prefs.percentage = !prefs.percentage), look));
     }
     section("general", "General", rows, look)
+}
+
+/// Each language goes by its own name, for whoever ends up in one they can't read.
+fn language(prefs: &Prefs, look: &Look) -> El {
+    const CHOICES: [Option<Language>; 3] = [None, Some(Language::English), Some(Language::Portuguese)];
+    let names = CHOICES.map(|choice| choice.map_or_else(|| tr("Automatic"), Language::name));
+    SegmentedControl::new(&names, CHOICES.iter().position(|choice| *choice == prefs.language))
+        .key("language")
+        .label(tr("Language"))
+        .fit()
+        .on_pick(|s: &mut State, i, tx| {
+            s.prefer(|prefs| prefs.language = CHOICES[i]);
+            tx.set_title(tr("Settings"));
+        })
+        .build(&look.kit)
 }
 
 /// Opens Settings, or brings it forward.
