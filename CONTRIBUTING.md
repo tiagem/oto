@@ -39,7 +39,7 @@ cargo run -- --snap out.png --scene ambient --scale 2
 
 ### Changing the 3D model
 
-Edit `model/sdf.rs` and build. The mesh and the hit testing both come from there. `cargo run --release --example mesh -- DIR` writes the model as PLY files for other 3D software.
+Edit `model/sdf.rs` and build. The mesh and the hit testing both come from there. `cargo run --release --example mesh -- DIR` writes the XM3 as PLY files for other 3D software. Append `xm4`, `xm5` or `xm6` after `DIR` to export another generation. Use `--scene xm3`, `--scene xm4`, `--scene xm5` or `--scene xm6` to check the models in the app.
 
 Please don't add logos, brand names on the model, or files taken from a manufacturer.
 

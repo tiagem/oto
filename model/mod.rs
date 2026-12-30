@@ -4,6 +4,7 @@
 //! This runs in `build.rs`, so the app starts with finished geometry.
 
 mod sdf;
+pub use sdf::Generation;
 
 use sdf::{P, Part, Region, Sdf};
 
@@ -20,15 +21,15 @@ pub struct Model {
     pub ranges: Vec<(u32, u32)>,
 }
 
-pub fn build() -> Model {
-    let pieces = sdf::pieces();
+pub fn build(g: Generation) -> Model {
+    let pieces = sdf::pieces(g);
     let mut model = Model::default();
     for part in PARTS {
         let start = model.indices.len() as u32;
         for piece in pieces.iter().filter(|piece| piece.part == part) {
             let (points, triangles) = surface_net(&piece.field, piece.min, piece.max, piece.cell);
             let base = (model.vertices.len() / STRIDE) as u32;
-            for (position, normal, occlusion) in shade(piece, &points) {
+            for (position, normal, occlusion) in shade(g, piece, &points) {
                 position.iter().for_each(|c| model.vertices.extend(c.to_le_bytes()));
                 for c in [normal[0], normal[1], normal[2], occlusion] {
                     model.vertices.extend(((c.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
@@ -44,8 +45,8 @@ pub fn build() -> Model {
 
 /// Every piece on its own as points and triangles, with cells `detail` times the usual size.
 #[allow(dead_code)] // Only `examples/mesh.rs` uses it.
-pub fn meshes(detail: f32) -> impl Iterator<Item = (String, Vec<P>, Vec<u32>)> {
-    sdf::pieces().into_iter().map(move |piece| {
+pub fn meshes(g: Generation, detail: f32) -> impl Iterator<Item = (String, Vec<P>, Vec<u32>)> {
+    sdf::pieces(g).into_iter().map(move |piece| {
         let (points, triangles) = surface_net(&piece.field, piece.min, piece.max, piece.cell * detail);
         (format!("{:?}", piece.region), points, triangles)
     })
@@ -150,11 +151,12 @@ fn surface_net(field: &Sdf, min: P, max: P, cell: f32) -> (Vec<P>, Vec<u32>) {
 }
 
 /// Positions with smooth normals and occlusion.
-fn shade(piece: &sdf::Piece, points: &[P]) -> Vec<(P, P, f32)> {
+fn shade(g: Generation, piece: &sdf::Piece, points: &[P]) -> Vec<(P, P, f32)> {
+    let cups = [g.cup_matrix(1.0, 0.0), g.cup_matrix(-1.0, 0.0)];
     let m = match piece.part {
-        Part::Left => sdf::cup_matrix(-1.0, 0.0),
+        Part::Left => cups[1],
         Part::Band => std::array::from_fn(|i| if i % 5 == 0 { 1.0 } else { 0.0 }),
-        Part::Cup | Part::Cushion | Part::Right => sdf::cup_matrix(1.0, 0.0),
+        Part::Cup | Part::Cushion | Part::Right => cups[0],
     };
     let turn = |v: P| -> P { std::array::from_fn(|i| m[i] * v[0] + m[4 + i] * v[1] + m[8 + i] * v[2]) };
     parallel(points.len(), |i| {
@@ -168,12 +170,12 @@ fn shade(piece: &sdf::Piece, points: &[P]) -> Vec<(P, P, f32)> {
         if piece.part == Part::Cushion && normal[2] > 0.3 {
             return (p, normal, 0.7);
         }
-        (p, normal, openness(world, turn(normal), !covered))
+        (p, normal, openness(g, &cups, world, turn(normal), !covered))
     })
 }
 
 /// How much of the sky a surface point sees, from 0 to 1.
-fn openness(p: P, n: P, cushioned: bool) -> f32 {
+fn openness(g: Generation, cups: &[sdf::Matrix; 2], p: P, n: P, cushioned: bool) -> f32 {
     const RAYS: usize = 40;
     const REACH: f32 = 5.0;
     let helper = if n[1].abs() < 0.9 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
@@ -192,7 +194,7 @@ fn openness(p: P, n: P, cushioned: bool) -> f32 {
         let (mut along, mut seen) = (0.06, 1.0f32);
         for _ in 0..24 {
             let q: P = std::array::from_fn(|k| p[k] + n[k] * 0.03 + dir[k] * along);
-            let d = sdf::solid(q, cushioned);
+            let d = g.solid(q, cups, cushioned);
             if d < 0.004 {
                 seen = (along / REACH).min(1.0).powf(0.7);
                 break;

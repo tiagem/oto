@@ -32,6 +32,23 @@ fn xm3() -> Headset {
     }
 }
 
+fn middle_pair(model: &str, dialect: Dialect, color: Finish) -> Headset {
+    Headset {
+        color: Some(color),
+        battery: Some(Battery { level: 76, charging: false }),
+        codec: Some("AAC"),
+        noise: Some(Noise { mode: NoiseMode::Canceling, level: 12, voice: false, shape: NoiseShape::Plain }),
+        equalizer: xm3().equalizer,
+        dsee: Some(true),
+        quality: Some(false),
+        speak_to_chat: Some(false),
+        wear_pause: Some(true),
+        touch: Some(true),
+        volume: Some(17),
+        ..Headset::new(model, dialect)
+    }
+}
+
 fn xm6() -> Headset {
     let shape = NoiseShape::Adaptive { auto: 0, sensitivity: 0 };
     Headset {
@@ -97,6 +114,9 @@ pub const SCENES: &[Scene] = &[
         settle(s);
     }),
     ("ldac", |s| show(s, Headset { codec: Some("LDAC"), quality: Some(true), ..xm3() })),
+    ("xm3", |s| show(s, xm3())),
+    ("xm4", |s| show(s, middle_pair("WH-1000XM4", Dialect::V1, Finish(0x03)))),
+    ("xm5", |s| show(s, middle_pair("WH-1000XM5", Dialect::V2, Finish(0x05)))),
     ("xm6", |s| show(s, xm6())),
     // Look at it with `--window settings`.
     ("settings", |s| {

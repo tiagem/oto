@@ -8,7 +8,7 @@ use rune::compose::{Compositor, DeviceKey, Frame};
 use rune_gpu as gpu;
 
 use crate::app::State;
-use crate::model::mesh;
+use crate::model::{Generation, mesh};
 use crate::scene::Uniforms;
 
 /// The effect slot the stage paints at.
@@ -26,8 +26,7 @@ struct Engine {
     solid: gpu::RenderPipeline,
     ground: gpu::RenderPipeline,
     waves: gpu::RenderPipeline,
-    vertices: gpu::Buffer,
-    indices: gpu::Buffer,
+    geometry: Option<Geometry>,
     uniforms: gpu::Buffer,
     scene: gpu::BindGroup,
     sampler: gpu::Sampler,
@@ -35,6 +34,35 @@ struct Engine {
     /// Paint pipelines by the format of the pass they draw in.
     paint: HashMap<gpu::TextureFormat, gpu::RenderPipeline>,
     target: Option<Target>,
+}
+
+/// Only the connected pair needs GPU buffers.
+struct Geometry {
+    generation: Generation,
+    vertices: gpu::Buffer,
+    indices: gpu::Buffer,
+}
+
+impl Geometry {
+    fn new(device: &gpu::Device, generation: Generation, mesh: &mesh::Mesh) -> Self {
+        use gpu::BufferUsages as B;
+        let filled = |label, bytes: &[u8], usage| {
+            let buffer = device.create_buffer(&gpu::BufferDescriptor {
+                label: Some(label),
+                size: bytes.len() as u64,
+                usage,
+                mapped_at_creation: true,
+            });
+            buffer.slice(..).get_mapped_range_mut().expect("mapped at creation").copy_from_slice(bytes);
+            buffer.unmap();
+            buffer
+        };
+        Self {
+            generation,
+            vertices: filled("vertices", mesh.vertices, B::VERTEX),
+            indices: filled("indices", mesh.indices, B::INDEX),
+        }
+    }
 }
 
 /// The stage's textures, at its size in pixels.
@@ -122,17 +150,6 @@ impl Engine {
                 cache: None,
             })
         };
-        let filled = |label, bytes: &[u8], usage| {
-            let buffer = device.create_buffer(&gpu::BufferDescriptor {
-                label: Some(label),
-                size: bytes.len() as u64,
-                usage,
-                mapped_at_creation: true,
-            });
-            buffer.slice(..).get_mapped_range_mut().expect("mapped at creation").copy_from_slice(bytes);
-            buffer.unmap();
-            buffer
-        };
         let uniforms = device.create_buffer(&gpu::BufferDescriptor {
             label: Some("scene"),
             size: size_of::<Uniforms>() as u64,
@@ -144,8 +161,7 @@ impl Engine {
             solid: pipeline("headphones", "vs", "fs", true),
             ground: pipeline("ground", "ground_vs", "ground_fs", false),
             waves: pipeline("waves", "wave_vs", "wave_fs", false),
-            vertices: filled("vertices", mesh::VERTICES, B::VERTEX),
-            indices: filled("indices", mesh::INDICES, B::INDEX),
+            geometry: None,
             scene: device.create_bind_group(&gpu::BindGroupDescriptor {
                 label: Some("scene"),
                 layout: &bindings,
@@ -170,6 +186,7 @@ impl Engine {
         queue: &gpu::Queue,
         encoder: &mut gpu::CommandEncoder,
         size: [u32; 2],
+        generation: Generation,
         uniforms: Uniforms,
     ) {
         if self.target.as_ref().is_none_or(|target| target.size != size) {
@@ -179,6 +196,11 @@ impl Engine {
         if target.shown == Some(uniforms) {
             return;
         }
+        let mesh = mesh::for_generation(generation);
+        if self.geometry.as_ref().is_none_or(|m| m.generation != generation) {
+            self.geometry = Some(Geometry::new(device, generation, &mesh));
+        }
+        let geometry = self.geometry.as_ref().expect("uploaded above");
         target.shown = Some(uniforms);
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
         let mut pass = encoder.begin_render_pass(&gpu::RenderPassDescriptor {
@@ -200,14 +222,14 @@ impl Engine {
         pass.set_pipeline(&self.ground);
         pass.draw(0..4, 0..1);
         pass.set_pipeline(&self.solid);
-        pass.set_vertex_buffer(0, self.vertices.slice(..));
-        pass.set_index_buffer(self.indices.slice(..), gpu::IndexFormat::Uint32);
+        pass.set_vertex_buffer(0, geometry.vertices.slice(..));
+        pass.set_index_buffer(geometry.indices.slice(..), gpu::IndexFormat::Uint32);
         // The instance picks the transform: right cup, left cup, right cushion, left, headband.
-        pass.draw_indexed(mesh::CUP, 0, 0..2);
-        pass.draw_indexed(mesh::CUSHION, 0, 2..4);
-        pass.draw_indexed(mesh::RIGHT, 0, 0..1);
-        pass.draw_indexed(mesh::LEFT, 0, 1..2);
-        pass.draw_indexed(mesh::BAND, 0, 4..5);
+        pass.draw_indexed(mesh.cup, 0, 0..2);
+        pass.draw_indexed(mesh.cushion, 0, 2..4);
+        pass.draw_indexed(mesh.right, 0, 0..1);
+        pass.draw_indexed(mesh.left, 0, 1..2);
+        pass.draw_indexed(mesh.band, 0, 4..5);
         if uniforms.waves[2] > 0.0 {
             pass.set_pipeline(&self.waves);
             pass.draw(0..4, 0..RINGS * 2);
@@ -351,7 +373,7 @@ impl Compositor<State> for Stage {
         let scale = f.rt.env().scale;
         let pixels = [w, h].map(|side| ((side * scale).round() as u32).clamp(1, 8192));
         let uniforms = state.scene.uniforms(w / h.max(1.0), state.dark.get(), crate::ui::accent_linear());
-        engine.draw_stage(f.device, f.queue, f.encoder, pixels, uniforms);
+        engine.draw_stage(f.device, f.queue, f.encoder, pixels, state.scene.generation, uniforms);
 
         let (device, clear) = (f.device, f.rt.clear_color());
         f.prepare_ui();

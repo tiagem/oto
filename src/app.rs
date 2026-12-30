@@ -8,7 +8,7 @@ use rune::{
 };
 
 use crate::bluetooth::{Event, Link, Paired, Request};
-use crate::model::{Hit, P, Region, Side};
+use crate::model::{Generation, Hit, P, Region, Side};
 use crate::prefs::Prefs;
 use crate::protocol::{Command, Headset, Noise, NoiseMode, Optimizer};
 use crate::scene::{Scene, View, Waves};
@@ -45,7 +45,6 @@ pub enum Action {
 pub struct Spot {
     pub action: Action,
     side: Side,
-    point: P,
     normal: P,
     /// From the point to the label, in points. Left of it when negative.
     pub reach: [f32; 2],
@@ -55,6 +54,21 @@ pub struct Spot {
     pub shown: bool,
     /// How far it has faded in, whatever its angle.
     sight: f32,
+}
+
+impl Spot {
+    /// Label anchors in the selected cup's local coordinates.
+    fn point(&self, generation: Generation) -> P {
+        let (a, b) = generation.outline();
+        match self.action {
+            Action::Noise => [(a + 0.07) * self.normal[0], (b + 0.07) * self.normal[1], 0.72],
+            Action::Charge => [-0.174 * a, -0.985 * b, 0.62],
+            Action::Cushion(_) => [-0.43 * a, 0.57 * b, -2.45],
+            Action::Touch => [-0.9, -1.0, 2.4],
+            Action::Flat if generation.modern() => [-0.16, 5.85, 2.32],
+            Action::Flat => [-0.7, 6.1, 1.05],
+        }
+    }
 }
 
 enum Gesture {
@@ -103,10 +117,9 @@ const NOISE_BUTTON: f32 = 226.0;
 
 impl Default for State {
     fn default() -> State {
-        let spot = |action, side, point, normal, reach| Spot {
+        let spot = |action, side, normal, reach| Spot {
             action,
             side,
-            point,
             normal,
             reach,
             at: Live::new([0.0; 2]),
@@ -115,7 +128,6 @@ impl Default for State {
             sight: 0.0,
         };
         let (sin, cos) = NOISE_BUTTON.to_radians().sin_cos();
-        let button = [3.78 * cos, 4.58 * sin, 0.72];
         State {
             scene: Scene::default(),
             status: Status::Starting,
@@ -127,12 +139,12 @@ impl Default for State {
             link: None,
             menu_bar: None,
             spots: vec![
-                spot(Action::Noise, Side::Left, button, [cos, sin, 0.0], [-46.0, 40.0]),
-                spot(Action::Touch, Side::Right, [-0.9, -1.0, 2.40], [0.0, 0.0, 1.0], [74.0, 30.0]),
-                spot(Action::Cushion(Side::Left), Side::Left, [-1.6, 2.6, -2.45], [0.0, 0.0, -1.0], [44.0, -58.0]),
-                spot(Action::Cushion(Side::Right), Side::Right, [-1.6, 2.6, -2.45], [0.0, 0.0, -1.0], [-44.0, -58.0]),
-                spot(Action::Flat, Side::Right, [-0.7, 6.1, 1.05], [0.0, 0.0, 1.0], [50.0, -34.0]),
-                spot(Action::Charge, Side::Right, [-0.65, -4.5, 0.62], [0.0, -1.0, 0.0], [54.0, 40.0]),
+                spot(Action::Noise, Side::Left, [cos, sin, 0.0], [-46.0, 40.0]),
+                spot(Action::Touch, Side::Right, [0.0, 0.0, 1.0], [74.0, 30.0]),
+                spot(Action::Cushion(Side::Left), Side::Left, [0.0, 0.0, -1.0], [44.0, -58.0]),
+                spot(Action::Cushion(Side::Right), Side::Right, [0.0, 0.0, -1.0], [-44.0, -58.0]),
+                spot(Action::Flat, Side::Right, [0.0, 0.0, 1.0], [50.0, -34.0]),
+                spot(Action::Charge, Side::Right, [0.0, -1.0, 0.0], [54.0, 40.0]),
             ],
             leaders: LiveShape::new(Shape::new()),
             gesture: Gesture::None,
@@ -231,6 +243,7 @@ impl State {
                 Status::Waiting { paired, failed: Some(name) }
             }
             Event::State(headset) => {
+                self.scene.generation = Generation::from_name(&headset.model);
                 if let Some(color) = headset.color {
                     self.own = Shade::of(color);
                     self.scene.paint(self.shade());
@@ -506,7 +519,8 @@ impl State {
         let mut changed = false;
         let offered: Vec<bool> = self.spots.iter().map(|spot| self.offers(spot.action)).collect();
         for (spot, offered) in self.spots.iter_mut().zip(offered) {
-            let (at, facing) = self.scene.project(spot.side, spot.point, spot.normal, size);
+            let point = spot.point(self.scene.generation);
+            let (at, facing) = self.scene.project(spot.side, point, spot.normal, size);
             let label = [at[0] + spot.reach[0], at[1] + spot.reach[1]];
             let inside = {
                 // Whole on the stage, and clear of the title and the dock.
@@ -514,7 +528,7 @@ impl State {
                 label[0] > near && label[0] < size[0] - far && label[1] > 60.0 && label[1] < size[1] - 110.0
             };
             let facing = ((facing - 0.28) / 0.22).clamp(0.0, 1.0);
-            let shows = offered && inside && facing > 0.0 && self.scene.sees(spot.side, spot.point, at, size);
+            let shows = offered && inside && facing > 0.0 && self.scene.sees(spot.side, point, at, size);
             // It fades rather than blinks as something passes in front.
             spot.sight += (f32::from(u8::from(shows)) - spot.sight) * fade;
             if (spot.sight - spot.sight.round()).abs() < 0.02 {
@@ -585,6 +599,28 @@ mod tests {
         let size = s.stage.get();
         s.press(at, size, 1);
         s.release([0.0; 2], true, at, &mut Tx::default());
+    }
+
+    #[test]
+    fn the_scene_and_its_controls_follow_the_pair() {
+        for (name, generation) in ["xm3", "xm4", "xm5", "xm6"].into_iter().zip(Generation::ALL) {
+            let mut s = state(name);
+            assert_eq!(s.scene.generation, generation);
+            for (action, view, region) in [
+                (Action::Flat, View::Hero, Region::Yoke),
+                (Action::Cushion(Side::Left), View::Hero, Region::Cushion),
+                (Action::Touch, View::Right, Region::Plate),
+                (Action::Noise, View::Buttons, Region::NoiseButton),
+                (Action::Charge, View::Port, Region::UsbPort),
+            ] {
+                s.scene.look(view);
+                s.scene.settle();
+                let spot = s.spots.iter().find(|spot| spot.action == action).unwrap();
+                let at = on_stage(&s, spot.side, spot.point(generation));
+                let hit = s.scene.pick(at, s.stage.get()).map(|hit| (hit.region, hit.side));
+                assert_eq!(hit, Some((region, spot.side)), "{generation:?} {action:?}");
+            }
+        }
     }
 
     #[test]
