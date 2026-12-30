@@ -7,7 +7,7 @@ use crate::app::State;
 use crate::language::{Language, tr};
 use crate::prefs::Prefs;
 use crate::shade::Shade;
-use crate::ui::{BODY, HEADING, Look, SMALL, push_button, section, setting, switch};
+use crate::ui::{BODY, HEADING, Look, SMALL, dropdown, push_button, section, setting, switch};
 
 const WIDTH: f32 = 460.0;
 /// The title and the window's buttons sit in the middle of this strip.
@@ -117,7 +117,7 @@ fn swatch(shade: Option<Shade>, chosen: bool, look: &Look) -> El {
 
 fn general(s: &State, look: &Look) -> Option<El> {
     let prefs = &s.prefs;
-    let mut rows = vec![setting("Language", language(prefs, look), look)];
+    let mut rows = vec![language(prefs, look)];
     if let Some(on) = s.login {
         rows.push(switch("Open at Login", on, State::toggle_login, look));
     }
@@ -139,17 +139,17 @@ fn general(s: &State, look: &Look) -> Option<El> {
 
 /// Each language goes by its own name, for whoever ends up in one they can't read.
 fn language(prefs: &Prefs, look: &Look) -> El {
-    const CHOICES: [Option<Language>; 3] = [None, Some(Language::English), Some(Language::Portuguese)];
-    let names = CHOICES.map(|choice| choice.map_or_else(|| tr("Automatic"), Language::name));
-    SegmentedControl::new(&names, CHOICES.iter().position(|choice| *choice == prefs.language))
-        .key("language")
-        .label(tr("Language"))
-        .fit()
-        .on_pick(|s: &mut State, i, tx| {
-            s.prefer(|prefs| prefs.language = CHOICES[i]);
-            tx.set_title(tr("Settings"));
-        })
-        .build(&look.kit)
+    const CHOICES: [(Option<Language>, &str); 3] = [
+        (None, "Automatic"),
+        (Some(Language::English), Language::English.name()),
+        (Some(Language::Portuguese), Language::Portuguese.name()),
+    ];
+    let shown = prefs.language.map_or("Automatic", Language::name);
+    let pick = |s: &mut State, language, tx: &mut Tx| {
+        s.prefer(|prefs| prefs.language = language);
+        tx.set_title(tr("Settings"));
+    };
+    dropdown("Language", prefs.language, shown, &CHOICES, pick, look)
 }
 
 /// Opens Settings, or brings it forward.

@@ -19,7 +19,7 @@ impl Language {
     pub const ALL: [Language; 2] = [Language::English, Language::Portuguese];
 
     /// Its name for itself, which is how someone who reads it finds it.
-    pub fn name(self) -> &'static str {
+    pub const fn name(self) -> &'static str {
         match self {
             Language::English => "English",
             Language::Portuguese => "Português",
@@ -147,7 +147,7 @@ mod tests {
         for id in 0..=u8::MAX {
             tr(sony::preset_name(id));
         }
-        for name in Shade::ALL.map(Shade::name) {
+        for name in Shade::ALL.map(Shade::name).into_iter().chain(Language::ALL.map(Language::name)) {
             tr(name);
         }
         for mode in [NoiseMode::Canceling, NoiseMode::Wind, NoiseMode::Ambient, NoiseMode::Off] {
