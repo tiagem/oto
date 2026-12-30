@@ -26,6 +26,9 @@ jobs:
       - name: Install the toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          # The release workflow starts from this one's.
+          shared-key: macos
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked

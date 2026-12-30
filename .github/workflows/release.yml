@@ -27,6 +27,11 @@ jobs:
           echo "ZIP=dist/Oto-$version.zip" >> "$GITHUB_ENV"
       - name: Install the toolchain
         run: rustup show active-toolchain || rustup toolchain install
+      # What CI built on main, so the tests don't start from nothing.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: macos
+          save-if: false
       - run: cargo test --locked
       - run: ./scripts/bundle.sh --zip
       - name: Publish the release
