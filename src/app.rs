@@ -105,6 +105,8 @@ pub struct State {
     gesture: Gesture,
     /// A short message over the stage, and when it goes.
     pub toast: Option<(String, f64)>,
+    /// The setting whose help was pressed open.
+    pub explained: Option<String>,
     clock: f64,
     /// The stage's size and the appearance, as the view last laid them out.
     pub stage: Cell<[f32; 2]>,
@@ -149,6 +151,7 @@ impl Default for State {
             leaders: LiveShape::new(Shape::new()),
             gesture: Gesture::None,
             toast: None,
+            explained: None,
             clock: 0.0,
             stage: Cell::new(crate::ui::STAGE_SIZE),
             dark: Cell::new(true),
@@ -323,6 +326,15 @@ impl State {
                 NoiseMode::Off => NoiseMode::Canceling,
             }
         });
+    }
+
+    /// Holds the help for the setting called `name` open until the pointer or the keyboard leaves it.
+    pub fn explain(&mut self, name: &str) {
+        self.explained = Some(name.to_owned());
+    }
+
+    pub fn stop_explaining(&mut self, name: &str) {
+        self.explained.take_if(|explained| explained == name);
     }
 
     fn say(&mut self, text: impl Into<String>) {
@@ -731,6 +743,18 @@ mod tests {
         assert_eq!(s.shade(), Shade::Red);
         s.prefer(|prefs| prefs.shade = None);
         assert_eq!(s.shade(), Shade::Silver);
+    }
+
+    #[test]
+    fn pressing_help_holds_it_open_until_left() {
+        let mut s = State::default();
+        s.explain("Surround");
+        s.stop_explaining("Preset");
+        assert_eq!(s.explained.as_deref(), Some("Surround"));
+        s.explain("Preset");
+        assert_eq!(s.explained.as_deref(), Some("Preset"), "one at a time");
+        s.stop_explaining("Preset");
+        assert_eq!(s.explained, None);
     }
 
     #[test]

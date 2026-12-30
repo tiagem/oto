@@ -29,7 +29,7 @@ pub fn window() -> SharedWindowSpec<State> {
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let look = Look::new(s.prefs.dark(cx.system_dark()));
+    let look = Look::new(s, s.prefs.dark(cx.system_dark()));
     cx.help_look(look.help());
     let ground = if look.dark { Color::srgb(0x1e_1e20) } else { Color::srgb(0xf0_f0f2) };
     let title =
