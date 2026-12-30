@@ -3,12 +3,16 @@
 
 use std::cell::Cell;
 
-use rune::{Drag, LineCap, Live, LiveShape, Phase, PointerEvent, PopupItem, PopupMenu, Shape, Tx};
+use rune::{
+    AppHandle, Drag, LineCap, Live, LiveShape, LoginItemStatus, Phase, PointerEvent, PopupItem, PopupMenu, Shape, Tx, WindowHandle,
+};
 
 use crate::bluetooth::{Event, Link, Paired, Request};
 use crate::model::{Hit, P, Region, Side};
+use crate::prefs::Prefs;
 use crate::protocol::{Command, Headset, Noise, NoiseMode, Optimizer};
 use crate::scene::{Scene, View, Waves};
+use crate::shade::Shade;
 use crate::tray::MenuBar;
 
 pub enum Status {
@@ -70,6 +74,15 @@ enum Gesture {
 pub struct State {
     pub scene: Scene,
     pub status: Status,
+    pub prefs: Prefs,
+    /// The Settings window, while it's open.
+    pub settings: Option<WindowHandle>,
+    /// Whether Oto opens at login. None until it's known, or when it can't.
+    pub login: Option<bool>,
+    /// The color the headset last said it is.
+    own: Shade,
+    /// None in snapshots and tests, which leave the Mac alone.
+    app: Option<AppHandle<State>>,
     link: Option<Link>,
     menu_bar: Option<MenuBar>,
     pub spots: Vec<Spot>,
@@ -106,6 +119,11 @@ impl Default for State {
         State {
             scene: Scene::default(),
             status: Status::Starting,
+            prefs: Prefs::default(),
+            settings: None,
+            login: None,
+            own: Shade::default(),
+            app: None,
             link: None,
             menu_bar: None,
             spots: vec![
@@ -129,10 +147,67 @@ impl Default for State {
 
 impl State {
     /// Connects the app to the world, once its window is up.
-    pub fn attach(&mut self, link: Option<Link>, menu_bar: Option<MenuBar>) {
+    pub fn attach(&mut self, app: AppHandle<State>, link: Option<Link>) {
+        self.app = Some(app);
         self.link = link;
-        self.menu_bar = menu_bar;
+        self.prefs = Prefs::load();
+        self.adopt();
+    }
+
+    /// Changes a preference, and keeps it.
+    pub fn prefer(&mut self, change: impl FnOnce(&mut Prefs)) {
+        change(&mut self.prefs);
+        if self.app.is_some() {
+            self.prefs.save();
+        }
+        self.adopt();
+    }
+
+    /// Brings everything in line with the preferences.
+    fn adopt(&mut self) {
+        if let Some(app) = &self.app {
+            app.set_color_scheme(self.prefs.theme);
+            if !self.prefs.menu_bar {
+                self.menu_bar = None;
+            } else if self.menu_bar.is_none() {
+                self.menu_bar = MenuBar::new(app.clone());
+            }
+        }
+        self.scene.paint(self.shade());
         self.follow();
+    }
+
+    /// The color on the model.
+    fn shade(&self) -> Shade {
+        self.prefs.shade.unwrap_or(self.own)
+    }
+
+    pub fn next_shade(&mut self) {
+        let at = Shade::ALL.iter().position(|shade| *shade == self.shade()).unwrap_or(0);
+        self.prefer(|prefs| prefs.shade = Some(Shade::ALL[(at + 1) % Shade::ALL.len()]));
+    }
+
+    /// Asks macOS whether Oto opens at login. It can take a moment, so not on this thread.
+    pub fn check_login(&self) {
+        self.login_item(rune::login_item_status);
+    }
+
+    pub fn toggle_login(&mut self) {
+        let Some(on) = self.login else { return };
+        self.login = Some(!on);
+        self.login_item(move || rune::set_login_item(!on).unwrap_or_else(|_| rune::login_item_status()));
+    }
+
+    fn login_item(&self, ask: impl FnOnce() -> LoginItemStatus + Send + 'static) {
+        let Some(app) = self.app.clone() else { return };
+        std::thread::spawn(move || {
+            let login = match ask() {
+                LoginItemStatus::Enabled => Some(true),
+                LoginItemStatus::Disabled | LoginItemStatus::RequiresApproval | LoginItemStatus::NotFound => Some(false),
+                _ => None,
+            };
+            app.update(move |s, _| s.login = login);
+        });
     }
 
     pub fn headset(&self) -> Option<&Headset> {
@@ -157,7 +232,8 @@ impl State {
             }
             Event::State(headset) => {
                 if let Some(color) = headset.color {
-                    self.scene.finish.target = if color.is_light() { 1.0 } else { 0.0 };
+                    self.own = Shade::of(color);
+                    self.scene.paint(self.shade());
                 }
                 Status::Connected(headset)
             }
@@ -168,15 +244,17 @@ impl State {
     /// Brings the stage and the menu bar in line with the headset.
     fn follow(&mut self) {
         if let Some(menu_bar) = &mut self.menu_bar {
-            menu_bar.show(match &self.status {
-                Status::Connected(headset) => Some(headset),
+            let headset = match &self.status {
+                Status::Connected(headset) => Some(&**headset),
                 _ => None,
-            });
+            };
+            menu_bar.show(headset, self.prefs.percentage);
         }
         let mode = self.headset().and_then(|headset| headset.noise).map(|noise| noise.mode);
         self.scene.presence.target = if self.headset().is_some() { 1.0 } else { 0.0 };
         let waves = match self.headset().and_then(|headset| Some((headset.noise?, headset.ambient_max))) {
             None => Waves::None,
+            Some(_) if !self.prefs.waves => Waves::None,
             Some((noise, max)) => match noise.mode {
                 NoiseMode::Off => Waves::None,
                 NoiseMode::Canceling => Waves::Canceled,
@@ -459,6 +537,9 @@ impl State {
 
     /// Whether a label has anything to do right now.
     fn offers(&self, action: Action) -> bool {
+        if !self.prefs.labels {
+            return false;
+        }
         let headset = self.headset();
         match action {
             Action::Noise => headset.is_some_and(|headset| headset.noise.is_some()),
@@ -602,5 +683,27 @@ mod tests {
         let s = state("waiting");
         assert!(!s.responds(UsbPort, Side::Right));
         assert!(s.responds(Yoke, Side::Right));
+    }
+
+    #[test]
+    fn the_model_follows_the_headset_until_a_color_is_picked() {
+        let mut s = state("xm6");
+        assert_eq!(s.shade(), Shade::Silver);
+        s.prefer(|prefs| prefs.shade = Some(Shade::Green));
+        assert_eq!(s.shade(), Shade::Green);
+        s.next_shade();
+        assert_eq!(s.shade(), Shade::Red);
+        s.prefer(|prefs| prefs.shade = None);
+        assert_eq!(s.shade(), Shade::Silver);
+    }
+
+    #[test]
+    fn labels_and_waves_can_be_turned_off() {
+        let mut s = state("ambient");
+        assert!(s.scene.animating() && s.spots.iter().any(|spot| spot.shown));
+        s.prefer(|prefs| (prefs.labels, prefs.waves) = (false, false));
+        s.scene.settle();
+        s.place_labels(1.0);
+        assert!(!s.scene.animating() && !s.spots.iter().any(|spot| spot.shown));
     }
 }

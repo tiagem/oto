@@ -144,13 +144,6 @@ pub const BUTTON_CYCLE: [(u8, &str); 4] =
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Finish(pub u8);
 
-impl Finish {
-    /// White, silver, pink, yellow, gold and cream.
-    pub fn is_light(self) -> bool {
-        matches!(self.0 & 0x0f, 0x02 | 0x03 | 0x06 | 0x07 | 0x0a | 0x0b)
-    }
-}
-
 /// The noise canceling optimizer's progress.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Optimizer {
@@ -266,8 +259,27 @@ impl Headset {
         if ["XM2", "XM3"].iter().any(|old| self.model.contains(old)) { "DSEE HX" } else { "DSEE Extreme" }
     }
 
+    /// Whether it runs the last firmware Sony made for it. False when it doesn't, or when there may
+    /// be newer ones: Sony closed the book on these models in 2020.
+    pub fn firmware_is_final(&self) -> bool {
+        ["WH-1000XM2", "WH-1000XM3", "WI-1000X"].contains(&self.model.as_str()) && self.firmware.as_deref() == Some("4.5.2")
+    }
+
     /// Whether the headset takes a power off command. The WH-1000XM2 and XM3 don't.
     pub fn turns_off(&self) -> bool {
         !["1000XM2", "1000XM3"].iter().any(|old| self.model.contains(old))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_model_sony_is_done_with_has_a_last_firmware() {
+        let on = |model: &str, version: &str| Headset { firmware: Some(version.into()), ..Headset::new(model, Dialect::V1) };
+        assert!(on("WH-1000XM3", "4.5.2").firmware_is_final());
+        assert!(!on("WH-1000XM3", "4.1.1").firmware_is_final());
+        assert!(!on("WH-1000XM4", "4.5.2").firmware_is_final());
     }
 }

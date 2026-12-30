@@ -5,13 +5,14 @@ use std::rc::Rc;
 
 use rune::tok::motion;
 use rune::{
-    Color, Cursor, Cx, El, Key, PopupMenu, ScrollSpec, Shape, ShapeGradient, SystemMaterial, TextStyle, Transition, Tx, canvas,
-    col, el, row, text,
+    Color, Cursor, Cx, El, HelpLook, Key, PopupMenu, ScrollSpec, Shape, ShapeGradient, SystemMaterial, TextStyle, Transition, Tx,
+    canvas, col, el, row, text,
 };
 use rune_kit::{Kit, PaletteSeed, Slider, Switch};
 
 use crate::app::{Action, Spot, State, Status, mode_name};
 use crate::bluetooth::Request;
+use crate::help::about;
 use crate::protocol::{self as sony, Bands, Command, Headset, NoiseMode, Optimizer};
 use crate::render::STAGE;
 use crate::symbols::symbol;
@@ -23,10 +24,13 @@ pub const WINDOW: (f32, f32) = (1080.0, 720.0);
 pub const STAGE_SIZE: [f32; 2] = [WINDOW.0 - PANEL - MARGIN, WINDOW.1];
 const MARGIN: f32 = 10.0;
 
+/// The Settings button's side.
+const GEAR: f32 = 30.0;
+
 const TITLE: TextStyle = TextStyle::new(22.0, 700.0);
-const HEADING: TextStyle = TextStyle::new(13.0, 600.0);
-const BODY: TextStyle = TextStyle::new(13.0, 400.0);
-const SMALL: TextStyle = TextStyle::new(11.0, 500.0);
+pub const HEADING: TextStyle = TextStyle::new(13.0, 600.0);
+pub const BODY: TextStyle = TextStyle::new(13.0, 400.0);
+pub const SMALL: TextStyle = TextStyle::new(11.0, 500.0);
 const TINY: TextStyle = TextStyle::new(10.0, 500.0);
 
 /// The copper of the headphones' lettering, in linear light, for the stage.
@@ -35,15 +39,15 @@ pub fn accent_linear() -> [f32; 3] {
 }
 
 /// The window's colors.
-struct Look {
-    dark: bool,
-    ink: Color,
-    accent: Color,
-    kit: Kit,
+pub struct Look {
+    pub dark: bool,
+    pub ink: Color,
+    pub accent: Color,
+    pub kit: Kit,
 }
 
 impl Look {
-    fn new(dark: bool) -> Look {
+    pub fn new(dark: bool) -> Look {
         let accent = if dark { Color::srgb(0xf0_9a62) } else { Color::srgb(0xb4_5a22) };
         let (bg, fg) =
             if dark { (Color::srgb(0x1b_1b1d), Color::srgb(0xf5_f5f7)) } else { (Color::srgb(0xf4_f4f6), Color::srgb(0x1d_1d1f)) };
@@ -53,7 +57,7 @@ impl Look {
         Look { dark, ink: fg, accent, kit }
     }
 
-    fn soft(&self) -> Color {
+    pub fn soft(&self) -> Color {
         self.ink.alpha(if self.dark { 0.62 } else { 0.60 })
     }
 
@@ -79,6 +83,20 @@ impl Look {
         self.ink.alpha(0.06)
     }
 
+    /// How tooltips look. They come up sooner than the system's, which are easy to miss.
+    pub fn help(&self) -> HelpLook {
+        HelpLook::system(self.dark)
+            .font(TextStyle::new(12.0, 400.0))
+            .padding(10.0, 8.0)
+            .radius(9.0)
+            .max_width(Some(250.0))
+            .margin(8.0)
+            .delay(0.35)
+            .skip_delay(0.4)
+            .fade(0.12, 0.08, 0.98)
+            .on_focus(true)
+    }
+
     /// Glass over the 3D stage. The system's own material only sees what's behind the window, so
     /// this blurs what the window drew.
     fn glass(&self, e: El, radius: f32) -> El {
@@ -97,8 +115,9 @@ impl Look {
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let look = Look::new(cx.system_dark());
+    let look = Look::new(s.prefs.dark(cx.system_dark()));
     s.dark.set(look.dark);
+    cx.help_look(look.help());
     if let Some(size) = cx.layout_size("stage") {
         s.stage.set(size);
     }
@@ -112,6 +131,23 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(stage(s, &look))
         .child(panel(s, &look))
         .child(el().key("titlebar").absolute(0.0, 0.0).w_full().h(TITLEBAR).window_drag())
+        .child(gear(&look))
+}
+
+/// Opens Settings, from the stage's corner.
+fn gear(look: &Look) -> El {
+    look.glass(el().key("gear"), GEAR / 2.0)
+        .pin(None, Some(MARGIN + 4.0), Some(PANEL + MARGIN * 2.0 + 4.0), None)
+        .size(GEAR, GEAR)
+        .center()
+        .role("button")
+        .label("Settings")
+        .help("Settings")
+        .help_keys(["⌘", ","])
+        .focusable(true)
+        .cursor(Cursor::Pointer)
+        .on_press(crate::settings::open)
+        .child(symbol("gearshape", 14.0, look.ink))
 }
 
 // ---- The stage ----
@@ -290,6 +326,7 @@ fn dock(s: &State, look: &Look) -> El {
             .key(format!("mode-{mode:?}"))
             .role("radio")
             .label(mode_name(mode))
+            .help(about(mode_name(mode)).unwrap_or_default())
             .checked(chosen)
             .focusable(true)
             .size(SEGMENT, 54.0)
@@ -317,6 +354,7 @@ fn dock(s: &State, look: &Look) -> El {
             .key("voice")
             .role("switch")
             .label("Focus on Voice")
+            .help(about("Focus on Voice").unwrap_or_default())
             .checked(noise.voice)
             .focusable(true)
             .h(26.0)
@@ -456,7 +494,7 @@ fn empty(look: &Look) -> El {
         ))
 }
 
-fn section(key: &str, title: &str, rows: Vec<El>, look: &Look) -> Option<El> {
+pub fn section(key: &str, title: &str, rows: Vec<El>, look: &Look) -> Option<El> {
     if rows.is_empty() {
         return None;
     }
@@ -475,24 +513,33 @@ fn section(key: &str, title: &str, rows: Vec<El>, look: &Look) -> Option<El> {
     )
 }
 
-fn setting(name: &str, control: El, look: &Look) -> El {
-    row()
-        .w_full()
-        .min_h(38.0)
-        .px(12.0)
-        .gap(10.0)
-        .items_center()
-        .child(text(name.to_owned()).font(BODY).color(look.ink).grow(1.0))
-        .child(control)
+pub fn setting(name: &str, control: El, look: &Look) -> El {
+    let help = about(name).map(|help| {
+        el().key(format!("about-{name}"))
+            .role("img")
+            .label(format!("About {name}"))
+            .help(help)
+            .focusable(true)
+            .size(20.0, 24.0)
+            .center()
+            .radius(6.0)
+            .child(symbol("info.circle", 11.0, look.faint()))
+    });
+    let name = row().grow(1.0).gap(3.0).items_center().child(text(name.to_owned()).font(BODY).color(look.ink)).children(help);
+    row().w_full().min_h(38.0).px(12.0).gap(10.0).items_center().child(name).child(control)
 }
 
 fn toggle(name: &str, on: bool, command: fn(bool) -> Command, look: &Look) -> El {
+    switch(name, on, move |s| s.send(command(!on)), look)
+}
+
+pub fn switch(name: &str, on: bool, flip: impl Fn(&mut State) + 'static, look: &Look) -> El {
     let switch = Switch::new(on)
         .key(format!("toggle-{name}"))
         .label(name)
         .hide_label()
         .track_on_color(look.accent)
-        .on_toggle(move |s: &mut State| s.send(command(!on)))
+        .on_toggle(flip)
         .build(&look.kit);
     setting(name, switch, look)
 }
@@ -752,7 +799,8 @@ fn system(s: &State, headset: &Headset, look: &Look) -> Option<El> {
         rows.push(picker("Turn Off", id, named(choices, id), choices, Command::PowerOffAfter, look));
     }
     if let Some(version) = &headset.firmware {
-        rows.push(setting("Firmware", text(version.clone()).font(BODY).color(look.soft()), look));
+        let shown = if headset.firmware_is_final() { format!("{version}, the latest") } else { version.clone() };
+        rows.push(setting("Firmware", text(shown).font(BODY).color(look.soft()), look));
     }
     section("system", "System", rows, look)
 }

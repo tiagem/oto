@@ -77,9 +77,21 @@ Liquid Glass, SF Symbols, native menus and light and dark appearances. The batte
   <img src="docs/screenshots/xm6.png" alt="The app with silver headphones and a ten-band equalizer" width="380" />
 </td>
 </tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Your colors, your way
+
+The model takes the color of your headphones, or any of six you pick in Settings (<kbd>⌘</kbd> <kbd>,</kbd>). Choose a light or dark theme, open Oto at login, or hide the labels, the sound waves and the menu bar icon.
+
+</td>
+<td width="50%" align="center">
+  <img src="docs/screenshots/colors.png" alt="The model in black, silver, midnight blue, forest green, burgundy and smoky pink" width="380" />
+</td>
+</tr>
 </table>
 
-**Also in the box:** DSEE, surround and sound position, LDAC or a stable connection, Speak-to-Chat, pause when taken off, the touch panel, what the NC/AMBIENT button does, the NC Optimizer, voice guidance, automatic power off, and keyboard and VoiceOver support. You only see what your model has.
+**Also in the box:** DSEE, surround and sound position, LDAC or a stable connection, Speak-to-Chat, pause when taken off, the touch panel, what the NC/AMBIENT button does, the NC Optimizer, voice guidance, automatic power off, and keyboard and VoiceOver support. Names like DSEE HX come with an ⓘ that says what they do. You only see what your model has.
 
 ## Get started
 
@@ -100,7 +112,7 @@ The first build downloads [Rune](https://github.com/anomalyco/rune) with its his
 No headphones around? Look at it with sample data:
 
 ```bash
-cargo run -- --scene hero   # or xm6, ambient, open, flat, buttons, port, ldac, waiting
+cargo run -- --scene hero   # or xm6, ambient, open, flat, buttons, port, ldac, settings, waiting
 ```
 
 ## Which headphones
@@ -111,6 +123,8 @@ Sony has two control protocols, and Oto speaks both. It asks the headphones what
 | --- | --- | --- |
 | v1 | WH-1000XM2, XM3 and XM4, WF-1000XM3 | Written from protocol notes checked on a WH-1000XM3. **Not tried on hardware with Oto yet.** |
 | v2 | WH-1000XM5 and XM6, WF-1000XM4 and later, LinkBuds, ULT WEAR | Written from other open source clients. **Not tried on hardware with Oto yet.** |
+
+Oto doesn't update firmware: that takes Sony's phone app. For the WH-1000XM2, WH-1000XM3 and WI-1000X it tells you if you have the last version, 4.5.2.
 
 Have a pair? [Tell us how it went](https://github.com/tiagem/oto/issues/new?template=headphones.yml). It's the most useful contribution there is right now. The 3D model is a generic over-ear pair, whatever you connect.
 
@@ -131,6 +145,8 @@ Have a pair? [Tell us how it went](https://github.com/tiagem/oto/issues/new?temp
 | `src/bluetooth.rs` | The link |
 | `src/scene.rs`, `src/render/` | Camera, poses and drawing |
 | `src/app.rs`, `src/ui.rs` | State, gestures and the window |
+| `src/settings.rs`, `src/prefs.rs` | The Settings window, and what it keeps |
+| `src/shade.rs`, `src/help.rs` | The model's colors, and the help texts |
 
 </details>
 

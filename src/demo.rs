@@ -5,6 +5,7 @@ use crate::bluetooth::{Event, Paired};
 use crate::model::Side;
 use crate::protocol::{Bands, Battery, Dialect, Equalizer, Finish, Headset, Noise, NoiseMode, NoiseShape, Optimizer};
 use crate::scene::View;
+use crate::shade::Shade;
 
 type Scene = (&'static str, fn(&mut State));
 
@@ -97,6 +98,14 @@ pub const SCENES: &[Scene] = &[
     }),
     ("ldac", |s| show(s, Headset { codec: Some("LDAC"), quality: Some(true), ..xm3() })),
     ("xm6", |s| show(s, xm6())),
+    // Look at it with `--window settings`.
+    ("settings", |s| {
+        show(s, xm3());
+        s.login = Some(false);
+        s.prefer(|prefs| prefs.shade = Some(Shade::Blue));
+        settle(s);
+        rune::scene_window(crate::settings::window());
+    }),
     ("waiting", |s| {
         s.hear(Event::Waiting(vec![Paired { name: "WH-1000XM3".into(), address: "00-00-00-00-00-00".into() }]));
         settle(s);

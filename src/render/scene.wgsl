@@ -11,13 +11,15 @@ struct Scene {
     forward: vec4<f32>,
     // Region, side, amount; w: presence.
     highlight: vec4<f32>,
-    // Region, amount; z: finish (0 black, 1 silver); w: dark appearance.
+    // Region, amount; w: dark appearance.
     press: vec4<f32>,
     // Mode, time, strength, level.
     waves: vec4<f32>,
     // Cup coordinates and age (0 to 1, negative when there's none).
     ripple: vec4<f32>,
     accent: vec4<f32>,
+    // The plastic; w: how light it is, from 0 to 1.
+    plastic: vec4<f32>,
 }
 @group(0) @binding(0) var<uniform> scene: Scene;
 
@@ -180,36 +182,36 @@ fn tone(c: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs(v: Varying) -> @location(0) vec4<f32> {
-    let silver = scene.press.z;
+    let light = scene.plastic.w;
     // Reading left to right from outside the cup, and from inside it.
     let uv = vec2<f32>(-v.local.x * v.side, v.local.y);
     let inside = vec2<f32>(-uv.x, uv.y);
     var n = normalize(v.normal);
 
     // Soft-touch plastic unless the region says otherwise.
-    var base = mix(vec3<f32>(0.0215, 0.0220, 0.0235), vec3<f32>(0.385, 0.350, 0.300), silver);
+    var base = scene.plastic.rgb;
     var rough = 0.47;
     var metal = 0.0;
     var grain = 0.010;
     var scale = 95.0;
-    let copper = mix(vec3<f32>(0.86, 0.46, 0.255), vec3<f32>(0.50, 0.22, 0.10), silver);
+    let copper = mix(vec3<f32>(0.86, 0.46, 0.255), vec3<f32>(0.50, 0.22, 0.10), light);
 
     switch v.region {
         case PLATE: { rough = 0.43; base *= 0.92; }
         case YOKE, ARM: { rough = 0.45; base *= 0.96; }
         case CUSHION, PAD: {
-            base = mix(vec3<f32>(0.0135, 0.0136, 0.0142), vec3<f32>(0.300, 0.268, 0.226), silver);
+            base *= mix(0.62, 0.77, light);
             rough = 0.50; grain = 0.075; scale = 17.0;
         }
         case CROWN: {
-            base = mix(vec3<f32>(0.0165, 0.0168, 0.0178), vec3<f32>(0.330, 0.298, 0.254), silver);
+            base *= mix(0.76, 0.85, light);
             rough = 0.49; grain = 0.040; scale = 26.0;
         }
-        case LIP: { base = mix(vec3<f32>(0.012), vec3<f32>(0.10, 0.095, 0.085), silver); rough = 0.55; }
+        case LIP: { base *= mix(0.55, 0.27, light); rough = 0.55; }
         case JACK, USB_PORT: { base = vec3<f32>(0.004); rough = 0.7; }
         case FABRIC: {
             let weave = 0.5 + 0.5 * sin(v.local.x * 62.0) * sin(v.local.y * 62.0);
-            base = mix(vec3<f32>(0.012), vec3<f32>(0.10, 0.09, 0.08), silver) * (0.55 + 0.9 * weave);
+            base *= mix(0.55, 0.27, light) * (0.55 + 0.9 * weave);
             rough = 0.92; grain = 0.0;
             let letter = cover(ear_letter(inside / 1.5, v.side) * 1.5) * step(v.local.z, -0.98);
             base = mix(base, vec3<f32>(0.20, 0.20, 0.205), letter);
