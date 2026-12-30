@@ -10,10 +10,12 @@ use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
-use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
+use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send, sel};
 use objc2_core_bluetooth::{CBCentralManager, CBManager, CBManagerAuthorization};
 use objc2_foundation::{NSArray, NSString};
-use objc2_io_bluetooth::{IOBluetoothDevice, IOBluetoothRFCOMMChannel, IOBluetoothRFCOMMChannelDelegate, IOBluetoothSDPUUID};
+use objc2_io_bluetooth::{
+    IOBluetoothDevice, IOBluetoothRFCOMMChannel, IOBluetoothRFCOMMChannelDelegate, IOBluetoothSDPUUID, IOBluetoothUserNotification,
+};
 
 use crate::protocol::{Command, Dialect, Headset, Session};
 
@@ -22,7 +24,15 @@ const SERVICES: [(Dialect, [u8; 16]); 2] = [
     (Dialect::V2, [0x95, 0x6c, 0x7b, 0x26, 0xd4, 0x9a, 0x4b, 0xa8, 0xb0, 0x3f, 0xb1, 0x7d, 0x39, 0x3c, 0xb6, 0xe2]),
     (Dialect::V1, [0x96, 0xcc, 0x20, 0x3e, 0x50, 0x68, 0x46, 0xad, 0xb3, 0x2d, 0xe3, 0x16, 0xf5, 0xe0, 0x69, 0xba]),
 ];
+/// How often to look for a headset, in case macOS doesn't say when one connects.
 const LOOK_AGAIN: Duration = Duration::from_secs(3);
+/// The first wait before trying a refused channel again. It doubles up to [`LOOK_AGAIN`].
+const TRY_AGAIN: Duration = Duration::from_millis(20);
+/// Refusals in a row before the app says nothing is connected.
+const REFUSALS: u32 = 8;
+/// How often to check whether the user has answered the system's prompt, or changed their mind.
+const ANSWERED: Duration = Duration::from_millis(200);
+const ALLOWED_AFTER_ALL: Duration = Duration::from_secs(1);
 const SDP_PATIENCE: Duration = Duration::from_secs(8);
 
 /// A paired headset that isn't connected.
@@ -57,6 +67,16 @@ enum Input {
     Bytes(Vec<u8>),
     Closed,
     Discovered,
+    /// Some Bluetooth device connected to this Mac.
+    Appeared,
+}
+
+/// Why a connected headset has no open channel.
+enum Unopened {
+    /// It doesn't offer Sony's control services.
+    Unsupported,
+    /// It turned the channel down. The first try after the app or the headset starts often is.
+    Refused,
 }
 
 /// The app's end of the link.
@@ -109,7 +129,10 @@ impl Worker {
         if !self.permitted() {
             return;
         }
+        // Kept for as long as the thread runs, which is as long as the app does.
+        let _appearances = self.watch();
         let mut wanted: Option<String> = None;
+        let mut refusals = 0;
         loop {
             let devices = headsets();
             if let Some(address) = wanted.take()
@@ -128,15 +151,23 @@ impl Worker {
                 }
             }
             let connected = devices.iter().find(|device| unsafe { device.isConnected() });
-            let next = match connected.and_then(|device| self.open(device)) {
-                Some((channel, headset)) => {
+            let next = match connected.map(|device| self.open(device)) {
+                Some(Ok((channel, headset))) => {
+                    refusals = 0;
                     let next = self.serve(&channel, headset);
                     unsafe { channel.closeChannel() };
                     next
                 }
-                None => {
+                Some(Err(Unopened::Refused)) if refusals < REFUSALS => {
+                    refusals += 1;
+                    self.wait(TRY_AGAIN * 2u32.pow(refusals - 1))
+                }
+                _ => {
                     let paired = devices.iter().map(|device| Paired { name: name_of(device), address: address_of(device) });
                     self.say(Event::Waiting(paired.collect()));
+                    if connected.is_none() {
+                        refusals = 0;
+                    }
                     self.wait(LOOK_AGAIN)
                 }
             };
@@ -148,29 +179,42 @@ impl Worker {
         }
     }
 
+    /// Has macOS say when a device connects.
+    fn watch(&self) -> Option<Retained<IOBluetoothUserNotification>> {
+        // SAFETY: the delegate has the method, which takes what the notification passes.
+        unsafe { IOBluetoothDevice::registerForConnectNotifications_selector(Some(&self.delegate), Some(sel!(appeared:device:))) }
+    }
+
     /// Asks for Bluetooth if the user hasn't been asked, and waits for the answer.
     fn permitted(&mut self) -> bool {
-        // Making a manager brings up the system's prompt. IOBluetooth goes by the same answer.
-        let _manager: Retained<CBCentralManager> = unsafe { msg_send![CBCentralManager::alloc(), init] };
+        let mut prompt: Option<Retained<CBCentralManager>> = None;
         loop {
-            match unsafe { CBManager::authorization_class() } {
+            let limit = match unsafe { CBManager::authorization_class() } {
                 CBManagerAuthorization::AllowedAlways => return true,
-                CBManagerAuthorization::NotDetermined => {}
+                // Making a manager brings up the system's prompt. IOBluetooth goes by the same answer.
+                CBManagerAuthorization::NotDetermined => {
+                    prompt.get_or_insert_with(|| unsafe { msg_send![CBCentralManager::alloc(), init] });
+                    ANSWERED
+                }
                 // The system restarts the app if this changes, but not always.
-                _ => self.say(Event::Denied),
-            }
-            if matches!(self.wait(Duration::from_secs(1)), Next::Quit) {
+                _ => {
+                    self.say(Event::Denied);
+                    ALLOWED_AFTER_ALL
+                }
+            };
+            if matches!(self.wait(limit), Next::Quit) {
                 return false;
             }
         }
     }
 
-    /// Waits for a request to connect. Settings have nowhere to go meanwhile.
+    /// Waits for a request to connect, or for a device to. Settings have nowhere to go meanwhile.
     fn wait(&self, limit: Duration) -> Next {
         let deadline = Instant::now() + limit;
         loop {
             match self.queue.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
                 Ok(Input::Request(Request::Connect(address))) => return Next::Connect(address),
+                Ok(Input::Appeared) => return Next::Look,
                 Ok(_) => {}
                 Err(RecvTimeoutError::Timeout) => return Next::Look,
                 Err(RecvTimeoutError::Disconnected) => return Next::Quit,
@@ -178,25 +222,27 @@ impl Worker {
         }
     }
 
-    /// Opens the control channel of a connected headset, if it has one.
-    fn open(&mut self, device: &IOBluetoothDevice) -> Option<(Retained<IOBluetoothRFCOMMChannel>, Headset)> {
-        let (dialect, id) = service(device).or_else(|| {
-            self.discover(device);
-            service(device)
-        })?;
+    /// Opens the control channel of a connected headset.
+    fn open(&mut self, device: &IOBluetoothDevice) -> Result<(Retained<IOBluetoothRFCOMMChannel>, Headset), Unopened> {
+        let (dialect, id) = service(device)
+            .or_else(|| {
+                self.discover(device);
+                service(device)
+            })
+            .ok_or(Unopened::Unsupported)?;
         let name = name_of(device);
         self.say(Event::Connecting(name.clone()));
         // Whatever an earlier channel left behind.
         while self.queue.try_recv().is_ok() {}
         let mut channel = None;
         let status = unsafe { device.openRFCOMMChannelSync_withChannelID_delegate(Some(&mut channel), id, Some(&*self.delegate)) };
-        let channel = channel?;
+        let channel = channel.ok_or(Unopened::Refused)?;
         if status != 0 {
             // A channel that failed to open still has to be closed.
             unsafe { channel.closeChannel() };
-            return None;
+            return Err(Unopened::Refused);
         }
-        Some((channel, Headset::new(name, dialect)))
+        Ok((channel, Headset::new(name, dialect)))
     }
 
     /// Has the headset list its services, which macOS otherwise only does on pairing.
@@ -252,7 +298,7 @@ impl Worker {
                     return self.wait(LOOK_AGAIN);
                 }
                 Ok(Input::Closed) => return Next::Look,
-                Ok(Input::Request(Request::Connect(_)) | Input::Discovered) | Err(RecvTimeoutError::Timeout) => {}
+                Ok(Input::Request(Request::Connect(_)) | Input::Discovered | Input::Appeared) | Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return Next::Quit,
             }
         }
@@ -286,7 +332,8 @@ fn headsets() -> Vec<Retained<IOBluetoothDevice>> {
         .to_vec()
         .into_iter()
         .filter_map(|device| device.downcast::<IOBluetoothDevice>().ok())
-        .filter(|device| service(device).is_some() || is_sony(&name_of(device)))
+        // The name is at hand; the services take asking the system.
+        .filter(|device| is_sony(&name_of(device)) || service(device).is_some())
         .collect()
 }
 
@@ -315,6 +362,11 @@ define_class!(
         #[unsafe(method(sdpQueryComplete:status:))]
         fn sdp_query_complete(&self, _device: *mut AnyObject, _status: i32) {
             self.ivars().send(Input::Discovered).ok();
+        }
+
+        #[unsafe(method(appeared:device:))]
+        fn appeared(&self, _notification: *mut AnyObject, _device: *mut AnyObject) {
+            self.ivars().send(Input::Appeared).ok();
         }
     }
 
