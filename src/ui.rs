@@ -549,11 +549,23 @@ pub fn switch(name: &str, on: bool, flip: impl Fn(&mut State) + 'static, look: &
     setting(name, switch, look)
 }
 
-/// A native pop-up menu button.
 fn picker(name: &str, id: u8, shown: &str, choices: &'static [(u8, &'static str)], command: fn(u8) -> Command, look: &Look) -> El {
+    dropdown(name, id, shown, choices, move |s, id, _| s.send(command(id)), look)
+}
+
+/// A native pop-up menu button.
+pub fn dropdown<T: Copy + PartialEq + 'static>(
+    name: &str,
+    now: T,
+    shown: &str,
+    choices: &'static [(T, &'static str)],
+    pick: impl Fn(&mut State, T, &mut Tx) + 'static,
+    look: &Look,
+) -> El {
     let key = format!("picker-{name}");
     let anchor = key.clone();
     let shown = tr(shown);
+    let pick = Rc::new(pick);
     let button = row()
         .key(key)
         .role("combobox")
@@ -567,10 +579,13 @@ fn picker(name: &str, id: u8, shown: &str, choices: &'static [(u8, &'static str)
         .radius(7.0)
         .hover(look.hover())
         .on_press(move |_: &mut State, tx: &mut Tx| {
-            let menu = PopupMenu::picker(choices.iter().map(|(id, name)| (id.to_string(), tr(name))), &id.to_string());
-            tx.popup_menu(menu, anchor.as_str(), move |s: &mut State, picked, _| {
-                if let Some(id) = picked.and_then(|id| id.parse().ok()) {
-                    s.send(command(id));
+            // The menu knows each choice by its place in the list.
+            let at = choices.iter().position(|choice| choice.0 == now).map_or_else(String::new, |at| at.to_string());
+            let menu = PopupMenu::picker(choices.iter().enumerate().map(|(i, choice)| (i.to_string(), tr(choice.1))), &at);
+            let pick = pick.clone();
+            tx.popup_menu(menu, anchor.as_str(), move |s: &mut State, picked, tx| {
+                if let Some(choice) = picked.and_then(|at| choices.get(at.parse::<usize>().ok()?)) {
+                    pick(s, choice.0, tx);
                 }
             });
         })

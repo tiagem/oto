@@ -6,8 +6,10 @@ use rune::Label;
 pub fn text(english: &str) -> Option<&str> {
     Some(match english {
         // Names and numbers that stay as they are.
-        "Arena" | "Clear Bass" | "DSEE Extreme" | "DSEE HX" | "Firmware" | "Google Assistant" | "Amazon Alexa" | "Manual"
-        | "NC/AMBIENT" | "Speak-to-Chat" | "Surround" | "USB-C" | "Vocal" | "Volume" | "Volume {}" => english,
+        "Arena" | "Clear Bass" | "DSEE Extreme" | "English" | "Português" | "DSEE HX" | "Firmware" | "Google Assistant"
+        | "Amazon Alexa" | "Manual" | "NC/AMBIENT" | "Speak-to-Chat" | "Surround" | "USB-C" | "Vocal" | "Volume" | "Volume {}" => {
+            english
+        }
         "31" | "63" | "125" | "250" | "400" | "500" | "1k" | "2k" | "4k" | "8k" | "16k" => english,
         "2.5k" => "2,5k",
         "6.3k" => "6,3k",
