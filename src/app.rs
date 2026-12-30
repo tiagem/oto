@@ -267,15 +267,16 @@ impl State {
 
     // ---- The pointer on the stage ----
 
-    /// Whether pressing a piece of the model does something.
+    /// Whether pressing a piece of the model does something. Only those light up.
     fn responds(&self, region: Region, side: Side) -> bool {
         use Region::*;
         match region {
-            Cushion | Fabric | Driver | Yoke | Arm | UsbPort | UsbRing | Crown | Pad => true,
+            Cushion | Fabric | Driver | Yoke => true,
+            UsbPort | UsbRing => self.headset().is_some_and(|headset| headset.charge().is_some()),
             Plate => side == Side::Right && self.headset().is_some_and(|headset| headset.volume.is_some()),
             NoiseButton => self.headset().is_some_and(|headset| headset.noise.is_some()),
             PowerButton => self.headset().is_some(),
-            Shell | Lip | JackRing | Jack | Spring => false,
+            Shell | Lip | JackRing | Jack | Crown | Pad | Arm | Spring => false,
         }
     }
 
@@ -374,12 +375,11 @@ impl State {
         }
         match hit.region {
             Cushion | Fabric | Driver => self.act(Action::Cushion(hit.side)),
-            Yoke | Arm => self.act(Action::Flat),
+            Yoke => self.act(Action::Flat),
             NoiseButton => self.next_mode(),
             PowerButton => self.power_menu([at[0], at[1]], tx),
             UsbPort | UsbRing => self.act(Action::Charge),
-            Crown | Pad => self.scene.set_open(None),
-            Plate | Shell | Lip | JackRing | Jack | Spring => {}
+            Plate | Shell | Lip | JackRing | Jack | Crown | Pad | Arm | Spring => {}
         }
     }
 
@@ -586,5 +586,21 @@ mod tests {
         let s = state("buttons");
         let shown: Vec<Action> = s.spots.iter().filter(|spot| spot.shown).map(|spot| spot.action).collect();
         assert!(shown.contains(&Action::Noise), "{shown:?}");
+    }
+
+    #[test]
+    fn only_pieces_with_something_to_do_light_up() {
+        use Region::*;
+        let s = state("hero");
+        for region in [Crown, Pad, Arm, Spring, Shell, Lip, Jack, JackRing] {
+            assert!(!s.responds(region, Side::Left) && !s.responds(region, Side::Right), "{region:?}");
+        }
+        for region in [Cushion, Fabric, Yoke, UsbPort, UsbRing] {
+            assert!(s.responds(region, Side::Right), "{region:?}");
+        }
+        // There's no charge to show until they connect.
+        let s = state("waiting");
+        assert!(!s.responds(UsbPort, Side::Right));
+        assert!(s.responds(Yoke, Side::Right));
     }
 }
