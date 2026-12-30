@@ -12,9 +12,7 @@ use crate::model::{Generation, Region, Side};
 use crate::protocol::NoiseMode;
 use crate::scene::{CENTER, Scene, Shot, View, Waves};
 use crate::symbols::symbol;
-use crate::ui::{BODY, HEADING, Look, MARGIN, PANEL, PRIVACY, SMALL, WINDOW};
-
-const PAIRING: &str = "x-apple.systempreferences:com.apple.BluetoothSettings";
+use crate::ui::{BODY, HEADING, Look, MARGIN, PAIRING, PANEL, PRIVACY, SMALL, WINDOW};
 
 /// The words' column, from the window's left edge.
 const LEFT: f32 = 48.0;
@@ -54,7 +52,7 @@ impl Step {
     fn fits(self, status: &Status) -> Step {
         match (self, status) {
             (Step::Hello | Step::Explore, _) => self,
-            (_, Status::Unasked | Status::Asking | Status::Denied) => Step::Bluetooth,
+            (_, Status::Unasked | Status::Asking | Status::Denied | Status::Off) => Step::Bluetooth,
             (_, Status::Connected(_)) => Step::Explore,
             _ => Step::Connect,
         }
@@ -288,9 +286,6 @@ impl State {
         self.scene.point_at(None);
         self.scene.set_open(None);
         self.scene.leave_shot();
-        if self.still.get() {
-            self.scene.step_still(0.0);
-        }
         self.follow();
     }
 
@@ -301,7 +296,7 @@ impl State {
         // Asleep, until they connect.
         self.scene.presence.target = if step == Step::Connect { 0.45 } else { 1.0 };
         match step {
-            Step::Bluetooth if !matches!(self.status, Status::Denied) => Some(Waves::Through(0.6)),
+            Step::Bluetooth if !matches!(self.status, Status::Denied | Status::Off) => Some(Waves::Through(0.6)),
             Step::Explore => None,
             _ => Some(Waves::None),
         }
@@ -455,9 +450,15 @@ impl State {
                 vec![],
             ),
             (Step::Bluetooth, Status::Denied) => page(
-                "Bluetooth is off for Oto",
+                "Oto can't use Bluetooth",
                 "Without it, Oto can't reach your headphones. Turn Oto on in System Settings, under Privacy & Security › Bluetooth.",
                 Ok(button("Open System Settings", Act::Privacy)),
+                vec![later()],
+            ),
+            (Step::Bluetooth, Status::Off) => page(
+                "Turn on Bluetooth on your Mac",
+                "Oto needs it to reach your headphones, and carries on as soon as it's on.",
+                Ok(button("Open Bluetooth Settings", Act::Pairing)),
                 vec![later()],
             ),
             (Step::Bluetooth, Status::Asking) => page(
@@ -478,10 +479,6 @@ impl State {
                     None => tr("On the headphones, hold the power button until they start.").to_owned(),
                 };
                 let title = tr("Turn them on").to_owned();
-                if paired.is_empty() && failed.is_some() {
-                    // The link names them again in a moment.
-                    return Some(Page { title, body, main: Err(tr("One Moment…").to_owned()), others: vec![later()] });
-                }
                 let Some(first) = paired.first() else {
                     return page(
                         "Pair your headphones",
@@ -816,7 +813,7 @@ mod tests {
     }
 
     fn first_launch() -> State {
-        State::launch(Prefs::default(), Progress::New.start(|| false))
+        State::launch(Prefs::default(), Progress::New.start(|| false), false)
     }
 
     fn connected() -> Event {
@@ -851,7 +848,7 @@ mod tests {
         assert_eq!(Progress::New.start(|| false), Some(Step::Hello));
         assert_eq!(Progress::New.start(|| true), None, "they used Oto before there was a welcome");
         assert_eq!(Progress::Done.start(|| false), None);
-        assert!(State::launch(Prefs::default(), None).welcome.is_none());
+        assert!(State::launch(Prefs::default(), None, false).welcome.is_none());
     }
 
     #[test]
@@ -889,7 +886,7 @@ mod tests {
     fn a_no_leaves_a_way_on_and_a_way_back() {
         let mut s = scene("welcome-asking");
         s.hear(Event::Denied);
-        assert_eq!(title(&s), "Bluetooth is off for Oto");
+        assert_eq!(title(&s), "Oto can't use Bluetooth");
         let page = s.page().unwrap();
         assert_eq!(page.main.ok().map(|button| button.act), Some(Act::Privacy));
         assert_eq!(page.others.iter().map(|button| &button.act).collect::<Vec<_>>(), [&Act::Explore]);
@@ -904,6 +901,27 @@ mod tests {
     }
 
     #[test]
+    fn bluetooth_turned_off_is_not_a_no() {
+        let mut s = scene("welcome-off");
+        assert_eq!((title(&s).as_str(), step(&s)), ("Turn on Bluetooth on your Mac", Some(Step::Bluetooth)));
+        assert_eq!(s.page().unwrap().main.ok().map(|button| button.act), Some(Act::Pairing));
+        assert_eq!(title(&scene("welcome-denied")), "Oto can't use Bluetooth");
+        s.hear(Event::Waiting(vec![]));
+        assert_eq!(step(&s), Some(Step::Connect), "on again");
+        // It can go off at any point.
+        s.hear(Event::Off);
+        assert_eq!(step(&s), Some(Step::Bluetooth));
+    }
+
+    #[test]
+    fn a_failure_can_be_tried_again() {
+        let s = scene("welcome-failed");
+        let page = s.page().unwrap();
+        assert_eq!(page.main.ok().map(|button| button.label).as_deref(), Some("Try WH-1000XM3 Again"));
+        assert!(page.body.contains("didn't answer"));
+    }
+
+    #[test]
     fn it_picks_up_where_it_was_left() {
         for (left, now, expected) in [
             // macOS opens the app again when its permission changes.
@@ -913,7 +931,7 @@ mod tests {
             (Step::Connect, Event::Unasked, Step::Bluetooth),
             (Step::Explore, Event::Unasked, Step::Explore),
         ] {
-            let mut s = State::launch(Prefs::default(), Progress::At(left).start(|| true));
+            let mut s = State::launch(Prefs::default(), Progress::At(left).start(|| true), false);
             s.hear(now.clone());
             assert_eq!(step(&s), Some(expected), "{left:?} {now:?}");
         }

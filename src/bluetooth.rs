@@ -14,7 +14,8 @@ use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send, sel};
 use objc2_core_bluetooth::{CBCentralManager, CBManager, CBManagerAuthorization};
 use objc2_foundation::{NSArray, NSString};
 use objc2_io_bluetooth::{
-    IOBluetoothDevice, IOBluetoothRFCOMMChannel, IOBluetoothRFCOMMChannelDelegate, IOBluetoothSDPUUID, IOBluetoothUserNotification,
+    IOBluetoothDevice, IOBluetoothHostController, IOBluetoothRFCOMMChannel, IOBluetoothRFCOMMChannelDelegate, IOBluetoothSDPUUID,
+    IOBluetoothUserNotification,
 };
 
 use crate::protocol::{Command, Dialect, Headset, Session};
@@ -35,6 +36,8 @@ const ANSWERED: Duration = Duration::from_millis(200);
 /// Nothing changes until the app has macOS ask, so there's nothing to check on.
 const UNASKED: Duration = Duration::from_secs(3600);
 const ALLOWED_AFTER_ALL: Duration = Duration::from_secs(1);
+/// How often to check whether the Mac's Bluetooth is on again.
+const ON_AGAIN: Duration = Duration::from_secs(1);
 const SDP_PATIENCE: Duration = Duration::from_secs(8);
 
 /// A paired headset that isn't connected.
@@ -50,6 +53,8 @@ pub enum Event {
     Unasked,
     /// macOS doesn't let the app use Bluetooth.
     Denied,
+    /// The Mac's Bluetooth is turned off.
+    Off,
     /// Nothing is connected; these could be.
     Waiting(Vec<Paired>),
     Connecting(String),
@@ -147,6 +152,16 @@ impl Worker {
         let mut wanted: Option<String> = None;
         let mut refusals = 0;
         loop {
+            if off() {
+                self.say(Event::Off);
+                refusals = 0;
+                match self.wait(ON_AGAIN) {
+                    Next::Look | Next::Ask => {}
+                    Next::Connect(address) => wanted = Some(address),
+                    Next::Quit => return,
+                }
+                continue;
+            }
             let devices = headsets();
             if let Some(address) = wanted.take()
                 && let Some(device) = devices.iter().find(|device| address_of(device) == address)
@@ -345,6 +360,17 @@ fn service(device: &IOBluetoothDevice) -> Option<(Dialect, u8)> {
         let record = unsafe { device.getServiceRecordForUUID(Some(&*sdp_uuid(uuid)?)) }?;
         let mut channel = 0;
         (unsafe { record.getRFCOMMChannelID(&mut channel) } == 0).then_some((*dialect, channel))
+    })
+}
+
+/// Whether the Mac's Bluetooth is turned off. A Mac that doesn't say counts as on.
+fn off() -> bool {
+    let controller = unsafe { IOBluetoothHostController::defaultController() };
+    controller.is_some_and(|controller| {
+        // Not the crate's method: it takes this for unsigned, which debug builds stop at.
+        // SAFETY: the method has no arguments and returns an `int`.
+        let power: i32 = unsafe { msg_send![&*controller, powerState] };
+        power == 0
     })
 }
 

@@ -21,6 +21,7 @@ mod ui;
 mod welcome;
 
 use app::State;
+use objc2_app_kit::NSWorkspace;
 use prefs::Prefs;
 use rune::{App, AppSpec, Titlebar};
 
@@ -60,7 +61,8 @@ fn main() {
     }
     if live {
         // Before the window opens, so a first launch doesn't open on the app.
-        app = app.init(move || State::launch(prefs, prefs.welcome.start(bluetooth::asked)));
+        let still = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
+        app = app.init(move || State::launch(prefs, prefs.welcome.start(bluetooth::asked), still));
     }
     scripting::start(handle.clone());
     let mut started = false;

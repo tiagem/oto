@@ -59,6 +59,7 @@ pub fn text(english: &str) -> Option<&str> {
         "Try {} Again" => "Tentar {} novamente",
         "{} didn't answer. Are they on?" => "{} sem resposta. Estão ligados?",
         "Pair your headphones in Bluetooth settings first" => "Primeiro, emparelhe os auscultadores nas definições de Bluetooth",
+        "Bluetooth Is Off" => "Bluetooth desligado",
         "Bluetooth Is Off Limits" => "Sem acesso ao Bluetooth",
         "Allow Bluetooth in System Settings" => "Permitir Bluetooth nas Definições do Sistema",
         "Disconnect from This Mac" => "Terminar ligação a este Mac",
@@ -99,7 +100,11 @@ pub fn text(english: &str) -> Option<&str> {
         }
         "Continue" => "Continuar",
         "Choose Allow in the window from macOS." => "Escolha Permitir na janela do macOS.",
-        "Bluetooth is off for Oto" => "O Oto está sem Bluetooth",
+        "Oto can't use Bluetooth" => "O Oto não pode usar o Bluetooth",
+        "Turn on Bluetooth on your Mac" => "Ligue o Bluetooth do Mac",
+        "Oto needs it to reach your headphones, and carries on as soon as it's on." => {
+            "O Oto precisa dele para chegar aos auscultadores e continua assim que estiver ligado."
+        }
         "Without it, Oto can't reach your headphones. Turn Oto on in System Settings, under Privacy & Security › Bluetooth." => {
             "Sem ele, o Oto não chega aos auscultadores. Ative o Oto nas Definições do Sistema, em Privacidade e segurança › \
              Bluetooth."

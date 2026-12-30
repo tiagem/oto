@@ -188,9 +188,10 @@ impl Scene {
     }
 
     /// The same without movement, for people who reduce motion: everything is where it's headed,
-    /// and the waves stand still until they go.
+    /// the waves stand still until they go, and a touch doesn't ripple.
     pub fn step_still(&mut self, dt: f32) -> bool {
         self.glides().for_each(Glide::settle);
+        self.ripple = None;
         let still = self.wave_time;
         self.age(dt.clamp(0.0, 0.1));
         self.wave_time = still.max(STILL_WAVES);

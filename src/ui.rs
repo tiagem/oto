@@ -37,6 +37,8 @@ const GEAR: f32 = 30.0;
 
 /// Where System Settings lets apps use Bluetooth.
 pub const PRIVACY: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth";
+/// Where it turns Bluetooth on, and pairs headphones.
+pub const PAIRING: &str = "x-apple.systempreferences:com.apple.BluetoothSettings";
 
 const TITLE: TextStyle = TextStyle::new(22.0, 700.0);
 pub const HEADING: TextStyle = TextStyle::new(13.0, 600.0);
@@ -233,6 +235,7 @@ fn identity(s: &State, look: &Look) -> El {
         Status::Connecting(name) => (name.clone(), Some("Connecting…")),
         Status::Starting => (tr("Headphones").into(), Some("Looking…")),
         Status::Denied => (tr("Headphones").into(), Some("Bluetooth Is Off Limits")),
+        Status::Off => (tr("Headphones").into(), Some("Bluetooth Is Off")),
         Status::Asking => (tr("Headphones").into(), Some("Waiting for Your Answer…")),
         Status::Unasked | Status::Waiting { .. } => (tr("Headphones").into(), Some("Not Connected")),
     };
@@ -462,6 +465,17 @@ fn reach_out(s: &State, look: &Look) -> El {
                 // Nothing to fall back to: the label already says where to go.
                 tx.open_url(PRIVACY).ok();
             }),
+        Status::Off => col().key("off").items_center().gap(10.0).child(hint(tr("Turn on Bluetooth on your Mac").into())).child(
+            pill("turn-on", "gearshape", tr("Open Bluetooth Settings").into())
+                .role("button")
+                .label(tr("Open Bluetooth Settings"))
+                .focusable(true)
+                .cursor(Cursor::Pointer)
+                .on_press(|_: &mut State, tx: &mut Tx| {
+                    // Nothing to fall back to: the hint already says what to do.
+                    tx.open_url(PAIRING).ok();
+                }),
+        ),
         Status::Waiting { paired, failed } => {
             let buttons = paired.iter().map(|device| {
                 let address = device.address.clone();
@@ -919,4 +933,34 @@ pub fn push_button(key: &str, label: &str, look: &Look) -> El {
         .hover(look.hover())
         .cursor(Cursor::Pointer)
         .child(text(label.to_owned()).font(TextStyle::new(12.0, 500.0)).color(look.ink))
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::{Env, Runtime};
+
+    use super::*;
+    use crate::demo;
+
+    /// What the elements of the window say on a scene.
+    fn labels(scene: &str) -> Vec<String> {
+        let mut state = State::default();
+        demo::SCENES.iter().find(|(name, _)| *name == scene).expect("a known scene").1(&mut state);
+        let mut window = Runtime::new(state, view, WINDOW, Env::default());
+        window.frame(0.0);
+        window.elements().iter().filter_map(|element| element.label.clone().map(|label| label.to_string())).collect()
+    }
+
+    #[test]
+    fn the_dock_says_what_stands_in_the_way() {
+        for (scene, button) in [
+            ("unasked", "Connect Your Headphones"),
+            ("denied", "Allow Bluetooth in System Settings"),
+            ("off", "Open Bluetooth Settings"),
+            ("waiting", "Connect WH-1000XM3"),
+            ("failed", "Try WH-1000XM3 Again"),
+        ] {
+            assert!(labels(scene).iter().any(|label| label == button), "{scene}");
+        }
+    }
 }

@@ -27,6 +27,8 @@ pub enum Status {
     /// macOS is asking.
     Asking,
     Denied,
+    /// The Mac's Bluetooth is turned off.
+    Off,
     /// No headset is connected. The last one that failed to connect, if any.
     Waiting {
         paired: Vec<Paired>,
@@ -115,6 +117,8 @@ pub struct State {
     pub passage: f64,
     /// Whether the change under way has to be there at once, for reduced motion.
     pub abrupt: bool,
+    /// The headsets that could be connected, as the link last listed them.
+    paired: Vec<Paired>,
     /// The color the headset last said it is.
     own: Shade,
     /// None in snapshots and tests, which leave the Mac alone.
@@ -167,6 +171,7 @@ impl Default for State {
             still: Cell::new(false),
             passage: f64::NEG_INFINITY,
             abrupt: false,
+            paired: Vec::new(),
             own: Shade::default(),
             app: None,
             link: None,
@@ -194,13 +199,16 @@ impl Default for State {
 }
 
 impl State {
-    /// The state a launch opens on, with the welcome if there's one to show.
-    pub fn launch(prefs: Prefs, welcome: Option<Step>) -> State {
-        let mut state = State { prefs, ..State::default() };
+    /// The state a launch opens on, with the welcome if there's one to show. `still` is whether the
+    /// Mac is set to reduce motion, which the first frame needs to know before the view does.
+    pub fn launch(prefs: Prefs, welcome: Option<Step>, still: bool) -> State {
+        let mut state = State { prefs, still: Cell::new(still), ..State::default() };
         state.scene.paint(state.shade());
         if let Some(step) = welcome {
             state.welcome_from(step);
-            state.scene.dawn();
+            if !still {
+                state.scene.dawn();
+            }
         }
         state
     }
@@ -320,15 +328,21 @@ impl State {
         self.status = match event {
             Event::Unasked => Status::Unasked,
             Event::Denied => Status::Denied,
-            Event::Waiting(paired) => Status::Waiting { paired, failed: None },
-            Event::Connecting(name) => Status::Connecting(name),
-            Event::Failed(name) => {
-                let paired = match std::mem::replace(&mut self.status, Status::Starting) {
-                    Status::Waiting { paired, .. } => paired,
-                    _ => Vec::new(),
+            Event::Off => Status::Off,
+            Event::Waiting(paired) => {
+                self.paired.clone_from(&paired);
+                // The link goes back to waiting right after a failure. What went wrong stays up
+                // until something else is tried, unless that pair is gone.
+                let failed = match &self.status {
+                    Status::Waiting { failed: Some(name), .. } if paired.iter().any(|pair| pair.name == *name) => {
+                        Some(name.clone())
+                    }
+                    _ => None,
                 };
-                Status::Waiting { paired, failed: Some(name) }
+                Status::Waiting { paired, failed }
             }
+            Event::Connecting(name) => Status::Connecting(name),
+            Event::Failed(name) => Status::Waiting { paired: self.paired.clone(), failed: Some(name) },
             Event::State(headset) => {
                 self.scene.generation = Generation::from_name(&headset.model);
                 if let Some(color) = headset.color {
@@ -615,7 +629,7 @@ impl State {
         let passed = if passed > 0.1 { 1.0 / 60.0 } else { passed };
         let lit = self.scene.mood.value > 0.0;
         self.make_room();
-        if self.welcome.is_some() && self.still.get() {
+        if self.still.get() {
             self.scene.step_still(passed);
         } else {
             self.scene.step(passed);
@@ -867,6 +881,51 @@ mod tests {
         assert!(!s.responds(Region::Plate, Side::Right));
         s.set_mode(NoiseMode::Off);
         assert!(s.headset().is_none());
+    }
+
+    fn waiting(s: &State) -> (Vec<&str>, Option<&str>) {
+        match &s.status {
+            Status::Waiting { paired, failed } => (paired.iter().map(|pair| pair.name.as_str()).collect(), failed.as_deref()),
+            _ => panic!("something is connected, or about to be"),
+        }
+    }
+
+    #[test]
+    fn a_failure_keeps_the_pair_and_says_what_went_wrong() {
+        let pairs = ["WH-1000XM3", "WF-1000XM5"].map(|name| Paired { name: name.into(), address: name.into() });
+        let mut s = State::default();
+        s.hear(Event::Waiting(pairs.to_vec()));
+        s.hear(Event::Connecting("WH-1000XM3".into()));
+        s.hear(Event::Failed("WH-1000XM3".into()));
+        let both = vec!["WH-1000XM3", "WF-1000XM5"];
+        assert_eq!(waiting(&s), (both.clone(), Some("WH-1000XM3")));
+        // The link says what it's waiting for again a few seconds later.
+        s.hear(Event::Waiting(pairs.to_vec()));
+        assert_eq!(waiting(&s), (both.clone(), Some("WH-1000XM3")));
+        // Another try starts over, and so does a pair that's no longer there.
+        s.hear(Event::Connecting("WF-1000XM5".into()));
+        s.hear(Event::Waiting(pairs.to_vec()));
+        assert_eq!(waiting(&s), (both, None));
+        s.hear(Event::Failed("WH-1000XM3".into()));
+        s.hear(Event::Waiting(pairs[1..].to_vec()));
+        assert_eq!(waiting(&s), (vec!["WF-1000XM5"], None));
+    }
+
+    #[test]
+    fn reduced_motion_is_for_the_whole_app() {
+        let mut s = state("right");
+        s.still.set(true);
+        let mut tx = Tx::default();
+        s.act(Action::Flat);
+        s.tick(1.0, &mut tx);
+        assert_eq!((s.scene.yaw.value, s.scene.distance.value), (s.scene.yaw.target, s.scene.distance.target));
+        // The waves stand still until they go, and nothing keeps the frames coming after that.
+        s.set_mode(NoiseMode::Ambient);
+        s.scene.touch([0.0, 0.0]);
+        for frame in 0..600 {
+            s.tick(1.0 + f64::from(frame) / 60.0, &mut tx);
+        }
+        assert!(!s.scene.animating());
     }
 
     #[test]
