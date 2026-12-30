@@ -122,6 +122,8 @@ pub struct Scene {
     waves: Waves,
     wave_time: f32,
     wave_left: f32,
+    /// How much of the waves shows, from 0 to 1, whatever they're up to.
+    pub wave_veil: Glide,
     pub flat: bool,
     pub open: Option<Side>,
     pub view: Option<View>,
@@ -151,6 +153,7 @@ impl Default for Scene {
             waves: Waves::None,
             wave_time: 0.0,
             wave_left: 0.0,
+            wave_veil: Glide::new(1.0, 0.3, 1.0),
             flat: false,
             open: None,
             view: Some(View::Hero),
@@ -170,7 +173,7 @@ impl Scene {
     fn glides(&mut self) -> impl Iterator<Item = &mut Glide> {
         [&mut self.yaw, &mut self.pitch, &mut self.distance, &mut self.shift, &mut self.mood]
             .into_iter()
-            .chain([&mut self.glow, &mut self.press, &mut self.presence])
+            .chain([&mut self.glow, &mut self.press, &mut self.presence, &mut self.wave_veil])
             .chain(&mut self.plastic)
             .chain(&mut self.focus)
             .chain(&mut self.swivel)
@@ -209,7 +212,7 @@ impl Scene {
     }
 
     pub fn animating(&self) -> bool {
-        [self.yaw, self.pitch, self.distance, self.shift, self.mood, self.glow, self.press, self.presence]
+        [self.yaw, self.pitch, self.distance, self.shift, self.mood, self.wave_veil, self.glow, self.press, self.presence]
             .iter()
             .chain(&self.plastic)
             .chain(&self.focus)
@@ -470,7 +473,7 @@ impl Scene {
             forward: wide(forward, 0.0),
             highlight: [region, side, self.glow.value, self.presence.value],
             press: [self.pressed.map_or(-1.0, |r| r as u32 as f32), self.press.value, self.mood.value, f32::from(u8::from(dark))],
-            waves: [mode, self.wave_time, strength, level],
+            waves: [mode, self.wave_time, strength * self.wave_veil.value, level],
             ripple: [ru, rv, age / RIPPLE_SECONDS, 0.0],
             accent: [accent[0], accent[1], accent[2], 1.0],
             plastic: self.plastic.map(|glide| glide.value),

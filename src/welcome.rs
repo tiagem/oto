@@ -209,6 +209,8 @@ impl State {
         if std::mem::take(&mut self.abrupt) {
             tx.instant();
         }
+        // The stage's edge would cut the waves while there's no panel for them to go behind.
+        self.scene.wave_veil.target = if self.arrived() { 1.0 } else { 0.0 };
         let next = [CLEARED, SETTLED].map(|mark| self.passage + mark).into_iter().find(|at| *at > self.clock);
         if let Some(at) = next {
             tx.wake_at(at);
