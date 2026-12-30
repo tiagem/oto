@@ -16,10 +16,15 @@ use crate::protocol::{Command, Headset, Noise, NoiseMode, Optimizer};
 use crate::scene::{Scene, View, Waves};
 use crate::shade::Shade;
 use crate::tray::MenuBar;
+use crate::welcome::{self, Progress, Step, WORDS, Welcome};
 
 pub enum Status {
     /// Finding out what's there.
     Starting,
+    /// macOS hasn't asked about Bluetooth, and doesn't until [`State::ask`].
+    Unasked,
+    /// macOS is asking.
+    Asking,
     Denied,
     /// No headset is connected. The last one that failed to connect, if any.
     Waiting {
@@ -41,6 +46,8 @@ pub enum Action {
     Touch,
     Flat,
     Charge,
+    /// Nothing: it only names the button, while the welcome says to hold it.
+    Power,
 }
 
 /// A label tied to a point on the model.
@@ -64,6 +71,7 @@ impl Spot {
         let (a, b) = generation.outline();
         match self.action {
             Action::Noise => [(a + 0.07) * self.normal[0], (b + 0.07) * self.normal[1], 0.72],
+            Action::Power => [(a + 0.07) * self.normal[0], (b + 0.07) * self.normal[1], 0.72],
             Action::Charge => [-0.174 * a, -0.985 * b, 0.62],
             Action::Cushion(_) => [-0.43 * a, 0.57 * b, -2.45],
             Action::Touch => [-0.9, -1.0, 2.4],
@@ -95,6 +103,12 @@ pub struct State {
     pub settings: Option<WindowHandle>,
     /// Whether Oto opens at login. None until it's known, or when it can't.
     pub login: Option<bool>,
+    /// The first launch's tour, while it's on.
+    pub welcome: Option<Welcome>,
+    /// How much of the light behind the model is in, as in [`Scene::mood`].
+    pub backdrop: Live<f32>,
+    /// Whether the Mac is set to reduce motion, as the view last saw it.
+    pub still: Cell<bool>,
     /// The color the headset last said it is.
     own: Shade,
     /// None in snapshots and tests, which leave the Mac alone.
@@ -116,6 +130,8 @@ pub struct State {
 
 /// The outline angle of the noise button, as in `model/sdf.rs`.
 const NOISE_BUTTON: f32 = 226.0;
+/// And the power button's.
+const POWER_BUTTON: f32 = 204.0;
 
 impl Default for State {
     fn default() -> State {
@@ -129,24 +145,28 @@ impl Default for State {
             shown: false,
             sight: 0.0,
         };
-        let (sin, cos) = NOISE_BUTTON.to_radians().sin_cos();
+        let rim = |angle: f32| [angle.to_radians().cos(), angle.to_radians().sin(), 0.0];
         State {
             scene: Scene::default(),
             status: Status::Starting,
             prefs: Prefs::default(),
             settings: None,
             login: None,
+            welcome: None,
+            backdrop: Live::new(0.0),
+            still: Cell::new(false),
             own: Shade::default(),
             app: None,
             link: None,
             menu_bar: None,
             spots: vec![
-                spot(Action::Noise, Side::Left, [cos, sin, 0.0], [-46.0, 40.0]),
+                spot(Action::Noise, Side::Left, rim(NOISE_BUTTON), [-46.0, 40.0]),
                 spot(Action::Touch, Side::Right, [0.0, 0.0, 1.0], [74.0, 30.0]),
                 spot(Action::Cushion(Side::Left), Side::Left, [0.0, 0.0, -1.0], [44.0, -58.0]),
                 spot(Action::Cushion(Side::Right), Side::Right, [0.0, 0.0, -1.0], [-44.0, -58.0]),
                 spot(Action::Flat, Side::Right, [0.0, 0.0, 1.0], [50.0, -34.0]),
                 spot(Action::Charge, Side::Right, [0.0, -1.0, 0.0], [54.0, 40.0]),
+                spot(Action::Power, Side::Left, rim(POWER_BUTTON), [-60.0, -44.0]),
             ],
             leaders: LiveShape::new(Shape::new()),
             gesture: Gesture::None,
@@ -160,12 +180,57 @@ impl Default for State {
 }
 
 impl State {
+    /// The state a launch opens on, with the welcome if there's one to show.
+    pub fn launch(prefs: Prefs, welcome: Option<Step>) -> State {
+        let mut state = State { prefs, ..State::default() };
+        state.scene.paint(state.shade());
+        if let Some(step) = welcome {
+            state.welcome_from(step);
+            state.scene.dawn();
+        }
+        state
+    }
+
     /// Connects the app to the world, once its window is up.
     pub fn attach(&mut self, app: AppHandle<State>, link: Option<Link>) {
         self.app = Some(app);
         self.link = link;
         self.prefs = Prefs::load();
         self.adopt();
+        self.keep_progress(self.welcome.as_ref().map_or(Progress::Done, |welcome| Progress::At(welcome.step)));
+    }
+
+    /// Remembers how far the welcome got. Seeing it again doesn't change that it was seen, and a
+    /// scene isn't a launch.
+    pub fn keep_progress(&mut self, progress: Progress) {
+        if self.prefs.welcome != Progress::Done && self.prefs.welcome != progress {
+            self.prefs.welcome = progress;
+            if self.link.is_some() {
+                self.prefs.save();
+            }
+        }
+    }
+
+    /// Brings the window back if it was closed.
+    pub fn show_window(&self) {
+        if let Some(app) = &self.app {
+            app.open();
+        }
+    }
+
+    /// Has macOS ask about Bluetooth.
+    pub fn ask(&mut self) {
+        if matches!(self.status, Status::Unasked) {
+            self.status = Status::Asking;
+            self.request(Request::Ask);
+        }
+    }
+
+    /// Closes the cushions and faces the front.
+    pub fn front(&mut self) {
+        if self.exploring() {
+            self.scene.set_open(None);
+        }
     }
 
     /// Changes a preference, and keeps it.
@@ -239,6 +304,7 @@ impl State {
     /// Takes in what the link has to say.
     pub fn hear(&mut self, event: Event) {
         self.status = match event {
+            Event::Unasked => Status::Unasked,
             Event::Denied => Status::Denied,
             Event::Waiting(paired) => Status::Waiting { paired, failed: None },
             Event::Connecting(name) => Status::Connecting(name),
@@ -258,11 +324,12 @@ impl State {
                 Status::Connected(headset)
             }
         };
+        self.guide();
         self.follow();
     }
 
     /// Brings the stage and the menu bar in line with the headset.
-    fn follow(&mut self) {
+    pub fn follow(&mut self) {
         if let Some(menu_bar) = &mut self.menu_bar {
             let headset = match &self.status {
                 Status::Connected(headset) => Some(&**headset),
@@ -282,6 +349,7 @@ impl State {
                 NoiseMode::Ambient => Waves::Through(f32::from(noise.level) / f32::from(max.max(1))),
             },
         };
+        let waves = self.light().unwrap_or(waves);
         self.scene.set_waves(waves);
         if let (Some(now), Some(before)) = (mode, self.noise_seen)
             && now != before
@@ -337,6 +405,9 @@ impl State {
     }
 
     pub fn act(&mut self, action: Action) {
+        if !self.exploring() {
+            return;
+        }
         match action {
             Action::Noise => {
                 self.scene.look(View::Buttons);
@@ -360,6 +431,7 @@ impl State {
                     self.say(fill("{}% Charged", battery.level));
                 }
             }
+            Action::Power => {}
         }
     }
 
@@ -368,6 +440,9 @@ impl State {
     /// Whether pressing a piece of the model does something. Only those light up.
     fn responds(&self, region: Region, side: Side) -> bool {
         use Region::*;
+        if !self.exploring() {
+            return false;
+        }
         match region {
             Cushion | Fabric | Driver | Yoke => true,
             UsbPort | UsbRing => self.headset().is_some_and(|headset| headset.charge().is_some()),
@@ -382,6 +457,10 @@ impl State {
         if event.pressing {
             return;
         }
+        if !self.exploring() {
+            // What's lit is what the welcome points at.
+            return tx.live_only();
+        }
         let hit = self.scene.pick([event.x, event.y], [event.w, event.h]);
         let over = hit.map(|hit| (hit.region, hit.side)).filter(|(region, side)| self.responds(*region, *side));
         if over == self.scene.hover {
@@ -392,7 +471,7 @@ impl State {
     }
 
     pub fn leave(&mut self) {
-        if !matches!(self.gesture, Gesture::Touch { .. }) {
+        if !matches!(self.gesture, Gesture::Touch { .. }) && self.exploring() {
             self.scene.point_at(None);
         }
     }
@@ -410,6 +489,10 @@ impl State {
     }
 
     fn press(&mut self, at: [f32; 2], size: [f32; 2], clicks: u32) {
+        if !self.exploring() {
+            self.gesture = Gesture::Orbit { last: at, hit: None };
+            return;
+        }
         if clicks == 2 && self.scene.hover.is_none() {
             self.scene.set_open(None);
         }
@@ -503,8 +586,17 @@ impl State {
         // After a rest the clock jumps; the stage picks up where it was.
         let passed = (now - self.clock) as f32;
         self.clock = now;
-        self.scene.step(if passed > 0.1 { 1.0 / 60.0 } else { passed });
+        let passed = if passed > 0.1 { 1.0 / 60.0 } else { passed };
+        let lit = self.scene.mood.value > 0.0;
+        self.make_room();
+        if self.welcome.is_some() && self.still.get() {
+            self.scene.step_still(passed);
+        } else {
+            self.scene.step(passed);
+        }
+        self.backdrop.set(welcome::backdrop_opacity(&self.scene));
         let mut changed = self.place_labels(1.0 - (-14.0 * passed.clamp(0.008, 0.1)).exp());
+        changed |= self.notice(tx) || lit != (self.scene.mood.value > 0.0);
         if let Some((_, until)) = &self.toast {
             if now >= *until {
                 self.toast = None;
@@ -522,6 +614,8 @@ impl State {
     pub fn place_labels(&mut self, fade: f32) -> bool {
         let size = self.stage.get();
         let ink = if self.dark.get() { rune::Color::WHITE } else { rune::Color::BLACK };
+        // The welcome's words are on the left.
+        let left = if self.welcome.is_some() { WORDS } else { 0.0 };
         let mut lines = Shape::new();
         let mut changed = false;
         let offered: Vec<bool> = self.spots.iter().map(|spot| self.offers(spot.action)).collect();
@@ -532,7 +626,7 @@ impl State {
             let inside = {
                 // Whole on the stage, and clear of the title and the dock.
                 let (near, far) = if spot.reach[0] < 0.0 { (100.0, 10.0) } else { (10.0, 100.0) };
-                label[0] > near && label[0] < size[0] - far && label[1] > 60.0 && label[1] < size[1] - 110.0
+                label[0] > left + near && label[0] < size[0] - far && label[1] > 60.0 && label[1] < size[1] - 110.0
             };
             let facing = ((facing - 0.28) / 0.22).clamp(0.0, 1.0);
             let shows = offered && inside && facing > 0.0 && self.scene.sees(spot.side, point, at, size);
@@ -558,11 +652,12 @@ impl State {
 
     /// Whether a label has anything to do right now.
     fn offers(&self, action: Action) -> bool {
-        if !self.prefs.labels {
+        if action != Action::Power && !(self.prefs.labels && self.exploring()) {
             return false;
         }
         let headset = self.headset();
         match action {
+            Action::Power => self.welcome.as_ref().is_some_and(|welcome| welcome.step == Step::Connect),
             Action::Noise => headset.is_some_and(|headset| headset.noise.is_some()),
             Action::Touch => headset.is_some_and(|headset| headset.touch.is_some()),
             Action::Charge => headset.is_some_and(|headset| headset.charge().is_some()),

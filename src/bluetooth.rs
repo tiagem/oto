@@ -32,6 +32,8 @@ const TRY_AGAIN: Duration = Duration::from_millis(20);
 const REFUSALS: u32 = 8;
 /// How often to check whether the user has answered the system's prompt, or changed their mind.
 const ANSWERED: Duration = Duration::from_millis(200);
+/// Nothing changes until the app has macOS ask, so there's nothing to check on.
+const UNASKED: Duration = Duration::from_secs(3600);
 const ALLOWED_AFTER_ALL: Duration = Duration::from_secs(1);
 const SDP_PATIENCE: Duration = Duration::from_secs(8);
 
@@ -44,6 +46,8 @@ pub struct Paired {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
+    /// macOS hasn't asked about Bluetooth yet. It will once the app says so, with [`Request::Ask`].
+    Unasked,
     /// macOS doesn't let the app use Bluetooth.
     Denied,
     /// Nothing is connected; these could be.
@@ -56,6 +60,8 @@ pub enum Event {
 }
 
 pub enum Request {
+    /// Have macOS ask about Bluetooth.
+    Ask,
     Command(Command),
     /// Connect the paired headset at this address.
     Connect(String),
@@ -90,6 +96,12 @@ impl Link {
     }
 }
 
+/// Whether macOS has asked about Bluetooth before, whatever the answer was.
+pub fn asked() -> bool {
+    let answer = unsafe { CBManager::authorization_class() };
+    answer != CBManagerAuthorization::NotDetermined
+}
+
 /// Starts the link. `report` runs on its thread.
 pub fn start(report: impl Fn(Event) + Send + 'static) -> Link {
     let (inputs, queue) = mpsc::channel();
@@ -112,6 +124,7 @@ struct Worker {
 /// What to do after a session ends or a wait is over.
 enum Next {
     Look,
+    Ask,
     Connect(String),
     /// Leave the headset be until it's gone, having just been disconnected.
     Quit,
@@ -143,7 +156,7 @@ impl Worker {
                 if !unsafe { device.isConnected() } && unsafe { device.openConnection() } != 0 {
                     self.say(Event::Failed(name));
                     match self.wait(LOOK_AGAIN) {
-                        Next::Look => {}
+                        Next::Look | Next::Ask => {}
                         Next::Connect(address) => wanted = Some(address),
                         Next::Quit => return,
                     }
@@ -172,7 +185,7 @@ impl Worker {
                 }
             };
             match next {
-                Next::Look => {}
+                Next::Look | Next::Ask => {}
                 Next::Connect(address) => wanted = Some(address),
                 Next::Quit => return,
             }
@@ -185,12 +198,18 @@ impl Worker {
         unsafe { IOBluetoothDevice::registerForConnectNotifications_selector(Some(&self.delegate), Some(sel!(appeared:device:))) }
     }
 
-    /// Asks for Bluetooth if the user hasn't been asked, and waits for the answer.
+    /// Waits until Oto may use Bluetooth. If macOS hasn't asked yet, it does when the app wants it
+    /// to: after saying what it's for.
     fn permitted(&mut self) -> bool {
+        let mut wanted = false;
         let mut prompt: Option<Retained<CBCentralManager>> = None;
         loop {
             let limit = match unsafe { CBManager::authorization_class() } {
                 CBManagerAuthorization::AllowedAlways => return true,
+                CBManagerAuthorization::NotDetermined if !wanted => {
+                    self.say(Event::Unasked);
+                    UNASKED
+                }
                 // Making a manager brings up the system's prompt. IOBluetooth goes by the same answer.
                 CBManagerAuthorization::NotDetermined => {
                     prompt.get_or_insert_with(|| unsafe { msg_send![CBCentralManager::alloc(), init] });
@@ -202,8 +221,10 @@ impl Worker {
                     ALLOWED_AFTER_ALL
                 }
             };
-            if matches!(self.wait(limit), Next::Quit) {
-                return false;
+            match self.wait(limit) {
+                Next::Quit => return false,
+                Next::Ask => wanted = true,
+                Next::Look | Next::Connect(_) => {}
             }
         }
     }
@@ -214,6 +235,7 @@ impl Worker {
         loop {
             match self.queue.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
                 Ok(Input::Request(Request::Connect(address))) => return Next::Connect(address),
+                Ok(Input::Request(Request::Ask)) => return Next::Ask,
                 Ok(Input::Appeared) => return Next::Look,
                 Ok(_) => {}
                 Err(RecvTimeoutError::Timeout) => return Next::Look,
@@ -298,7 +320,8 @@ impl Worker {
                     return self.wait(LOOK_AGAIN);
                 }
                 Ok(Input::Closed) => return Next::Look,
-                Ok(Input::Request(Request::Connect(_)) | Input::Discovered | Input::Appeared) | Err(RecvTimeoutError::Timeout) => {}
+                Ok(Input::Request(Request::Connect(_) | Request::Ask) | Input::Discovered | Input::Appeared)
+                | Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return Next::Quit,
             }
         }

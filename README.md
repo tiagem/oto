@@ -107,12 +107,12 @@ cd oto
 open dist/Oto.app
 ```
 
-The first build downloads [Rune](https://github.com/anomalyco/rune) with its history, so give it a few minutes. Pair your headphones in System Settings › Bluetooth, and allow Oto to use Bluetooth when macOS asks.
+The first build downloads [Rune](https://github.com/anomalyco/rune) with its history, so give it a few minutes. The first time you open Oto, it helps you allow Bluetooth and connect your headphones, and shows you around the model. **Help › Welcome to Oto** brings that back.
 
 No headphones around? Look at it with sample data:
 
 ```bash
-cargo run -- --scene hero   # or xm3, xm4, xm5, xm6, ambient, open, flat, buttons, port, ldac, settings, waiting
+cargo run -- --scene hero   # or xm3, xm4, xm5, xm6, ambient, open, flat, buttons, port, ldac, settings, waiting, welcome
 ```
 
 ## Which headphones
@@ -145,6 +145,7 @@ Have a pair? [Tell us how it went](https://github.com/tiagem/oto/issues/new?temp
 | `src/bluetooth.rs` | The link |
 | `src/scene.rs`, `src/render/` | Camera, poses and drawing |
 | `src/app.rs`, `src/ui.rs`, `src/menus.rs` | State, gestures, the window and the menu bar |
+| `src/welcome.rs` | The first launch, step by step |
 | `src/settings.rs`, `src/prefs.rs` | The Settings window, and what it keeps |
 | `src/shade.rs`, `src/help.rs` | The model's colors, and the help texts |
 | `src/language.rs`, `src/portuguese.rs` | The interface's language, and the Portuguese texts |

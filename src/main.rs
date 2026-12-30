@@ -17,6 +17,7 @@ mod shade;
 mod symbols;
 mod tray;
 mod ui;
+mod welcome;
 
 use app::State;
 use prefs::Prefs;
@@ -28,6 +29,7 @@ fn main() {
         families: ("system-ui", "ui-monospace"),
         poll: Some(|s: &mut State, now, tx| s.tick(now, tx)),
         scenes: demo::SCENES,
+        on_key: Some(|s: &mut State, event, tx| s.welcome_key(event, tx)),
         ..AppSpec::new("Oto", ui::WINDOW, State::default, ui::view)
     };
     let mut app = App::new(spec)
@@ -54,6 +56,10 @@ fn main() {
     });
     if !rune::is_headless() {
         handle.set_color_scheme(prefs.theme);
+    }
+    if live {
+        // Before the window opens, so a first launch doesn't open on the app.
+        app = app.init(move || State::launch(prefs, prefs.welcome.start(bluetooth::asked)));
     }
     let mut started = false;
     app.on_ready(move |_| {

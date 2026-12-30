@@ -71,6 +71,77 @@ pub fn text(english: &str) -> Option<&str> {
             "Abra uma almofada, dobre as conchas ou use os botões e o painel tátil como nos verdadeiros."
         }
 
+        "Waiting for Your Answer…" => "À espera da sua resposta…",
+        "Connect Your Headphones" => "Ligar os auscultadores",
+        "Oto reaches your headphones over Bluetooth. macOS asks you to allow it." => {
+            "O Oto fala com os auscultadores por Bluetooth. O macOS pede-lhe autorização."
+        }
+
+        // The welcome.
+        "Help" => "Ajuda",
+        "Welcome to Oto" => "Boas-vindas ao Oto",
+        "Skip" => "Saltar",
+        "Step {} of {}" => "Passo {} de {}",
+        "Your headphones, up close" => "Os seus auscultadores, de perto",
+        "Noise control, the equalizer and every other setting, around a model you can turn, open and press like the real thing." => {
+            "O controlo de ruído, o equalizador e todas as outras definições, à volta de um modelo que pode rodar, abrir e \
+             premir como os verdadeiros."
+        }
+        "Get Started" => "Começar",
+        "First, Bluetooth" => "Primeiro, o Bluetooth",
+        "Oto uses it to read and change your headphones' settings, and for nothing else. macOS asks you next: choose Allow." => {
+            "O Oto usa-o para ler e alterar as definições dos auscultadores, e para mais nada. A seguir, o macOS pede-lhe \
+             autorização: escolha Permitir."
+        }
+        "Continue" => "Continuar",
+        "Choose Allow in the window from macOS." => "Escolha Permitir na janela do macOS.",
+        "Bluetooth is off for Oto" => "O Oto está sem Bluetooth",
+        "Without it, Oto can't reach your headphones. Turn Oto on in System Settings, under Privacy & Security › Bluetooth." => {
+            "Sem ele, o Oto não chega aos auscultadores. Ative o Oto nas Definições do Sistema, em Privacidade e segurança › \
+             Bluetooth."
+        }
+        "Open System Settings" => "Abrir Definições do Sistema",
+        "Look Around First" => "Explorar primeiro",
+        "Pair your headphones" => "Emparelhe os auscultadores",
+        "With them off, hold the power button until the light blinks blue. Then choose them in Bluetooth settings." => {
+            "Com eles desligados, mantenha premido o botão de ligar até a luz piscar a azul. Depois, escolha-os nas \
+             definições de Bluetooth."
+        }
+        "Open Bluetooth Settings" => "Abrir definições de Bluetooth",
+        "Hold the power button until they start. Oto takes it from there." => {
+            "Mantenha premido o botão de ligar até arrancarem. O Oto trata do resto."
+        }
+        "{} didn't answer. Check that they're on and close to this Mac." => {
+            "{} sem resposta. Veja se estão ligados e perto deste Mac."
+        }
+        "One Moment…" => "Um momento…",
+        "This takes a second or two." => "Demora um ou dois segundos.",
+        "Looking for your headphones…" => "À procura dos auscultadores…",
+        "Power Button" => "Botão de ligar",
+        "Hold" => "Mantenha premido",
+        "{} connected" => "{} ligados",
+        "Now try them out" => "Agora, experimente",
+        "The parts work like the real ones. Try these on the model, or press one here to see it done." => {
+            "As peças funcionam como as verdadeiras. Experimente no modelo, ou prima aqui para ver como se faz."
+        }
+        "Turn them" => "Rode-os",
+        "Drag to look around. Pinch to get closer." => "Arraste para rodar. Afaste dois dedos para se aproximar.",
+        "Open a cushion" => "Abra uma almofada",
+        "Press one to see the driver inside." => "Prima uma para ver o altifalante lá dentro.",
+        "Switch noise control" => "Mude o controlo de ruído",
+        "Press the NC/AMBIENT button on the left cup." => "Prima o botão NC/AMBIENT na concha esquerda.",
+        "Fold them flat" => "Dobre-os",
+        "Press the arm above a cup." => "Prima o braço por cima de uma concha.",
+        "done" => "feito",
+        "Oto is in the menu bar too, with the battery and noise control." => {
+            "O Oto também está na barra de menus, com a bateria e o controlo de ruído."
+        }
+        "That's all there is to it" => "É só isto",
+        "Every label on the model works the same way: press it, or press the part it points at." => {
+            "Todas as etiquetas do modelo funcionam assim: prima a etiqueta ou a peça para onde aponta."
+        }
+        "Start Using Oto" => "Começar a usar o Oto",
+
         // Equalizer.
         "Equalizer" => "Equalizador",
         "Preset" => "Predefinição",

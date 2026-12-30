@@ -6,7 +6,7 @@ use crate::shade::Shade;
 
 /// Where the camera looks when nothing in particular is in focus.
 /// Below the middle of the model, which lifts it clear of the dock.
-const CENTER: P = [0.0, -3.55, 0.0];
+pub const CENTER: P = [0.0, -3.55, 0.0];
 const FOV: f32 = 0.46;
 const HERO: f32 = 63.0;
 
@@ -79,12 +79,29 @@ pub enum View {
     Flat,
 }
 
+/// A composed picture of the model, as the welcome shows it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shot {
+    pub yaw: f32,
+    pub pitch: f32,
+    pub distance: f32,
+    pub focus: P,
+    /// How far right of the middle it is, as a share of half the stage.
+    pub shift: f32,
+    /// How much of the stage's colored light is on, from 0 to 1.
+    pub mood: f32,
+}
+
 pub struct Scene {
     pub generation: Generation,
     pub yaw: Glide,
     pub pitch: Glide,
     pub distance: Glide,
     focus: [Glide; 3],
+    /// Moves the picture sideways without turning the model, as [`Shot::shift`] says.
+    pub shift: Glide,
+    /// Copper and blue light from behind, for the welcome.
+    pub mood: Glide,
     swivel: [Glide; 2],
     door: [Glide; 2],
     /// The highlight on the hovered piece, and the piece itself.
@@ -110,13 +127,15 @@ pub struct Scene {
 
 impl Default for Scene {
     fn default() -> Scene {
-        let camera = |v| Glide::new(v, 0.75, 1.0);
+        let camera = |v| Glide::new(v, PACE, 1.0);
         Scene {
             generation: Generation::default(),
             yaw: camera(0.62),
             pitch: camera(0.14),
             distance: camera(HERO),
             focus: CENTER.map(camera),
+            shift: camera(0.0),
+            mood: Glide::new(0.0, 1.4, 1.0),
             swivel: [Glide::new(0.0, 0.70, 0.82); 2],
             door: [Glide::new(0.0, 0.75, 0.72); 2],
             glow: Glide::new(0.0, 0.22, 1.0),
@@ -140,11 +159,16 @@ impl Default for Scene {
 /// How long the waves play after the noise mode changes.
 const WAVE_SECONDS: f32 = 7.0;
 const RIPPLE_SECONDS: f32 = 0.9;
+/// A moment when the waves look good in a still picture.
+const STILL_WAVES: f32 = 1.9;
+/// How long the camera takes to get around, roughly.
+const PACE: f32 = 0.75;
 
 impl Scene {
     fn glides(&mut self) -> impl Iterator<Item = &mut Glide> {
-        [&mut self.yaw, &mut self.pitch, &mut self.distance, &mut self.glow, &mut self.press, &mut self.presence]
+        [&mut self.yaw, &mut self.pitch, &mut self.distance, &mut self.shift, &mut self.mood]
             .into_iter()
+            .chain([&mut self.glow, &mut self.press, &mut self.presence])
             .chain(&mut self.plastic)
             .chain(&mut self.focus)
             .chain(&mut self.swivel)
@@ -155,6 +179,20 @@ impl Scene {
     pub fn step(&mut self, dt: f32) -> bool {
         let dt = dt.clamp(0.0, 0.1);
         self.glides().for_each(|glide| glide.step(dt));
+        self.age(dt)
+    }
+
+    /// The same without movement, for people who reduce motion: everything is where it's headed,
+    /// and the waves stand still until they go.
+    pub fn step_still(&mut self, dt: f32) -> bool {
+        self.glides().for_each(Glide::settle);
+        let still = self.wave_time;
+        self.age(dt.clamp(0.0, 0.1));
+        self.wave_time = still.max(STILL_WAVES);
+        self.animating()
+    }
+
+    fn age(&mut self, dt: f32) -> bool {
         if self.wave_left > 0.0 {
             self.wave_left -= dt;
             self.wave_time += dt;
@@ -169,7 +207,7 @@ impl Scene {
     }
 
     pub fn animating(&self) -> bool {
-        [self.yaw, self.pitch, self.distance, self.glow, self.press, self.presence]
+        [self.yaw, self.pitch, self.distance, self.shift, self.mood, self.glow, self.press, self.presence]
             .iter()
             .chain(&self.plastic)
             .chain(&self.focus)
@@ -180,21 +218,31 @@ impl Scene {
             || self.ripple.is_some()
     }
 
+    /// Starts away from where it's headed and in little light, for a launch to come into.
+    pub fn dawn(&mut self) {
+        self.settle();
+        self.yaw.value += 1.4;
+        self.distance.value *= 1.7;
+        (self.presence.value, self.mood.value) = (0.0, 0.4);
+    }
+
     /// Jumps to where everything is headed, for snapshots.
     pub fn settle(&mut self) {
         self.glides().for_each(Glide::settle);
-        self.wave_time = 1.9;
+        self.wave_time = STILL_WAVES;
         self.wave_left = if self.waves == Waves::None { 0.0 } else { WAVE_SECONDS * 0.6 };
     }
 
     pub fn orbit(&mut self, dx: f32, dy: f32) {
         self.yaw.target += dx * 0.0085;
         self.pitch.target = (self.pitch.target + dy * 0.0065).clamp(-1.1, 1.25);
+        (self.yaw.response, self.pitch.response) = (PACE, PACE);
         self.view = None;
     }
 
     pub fn zoom(&mut self, factor: f32) {
         self.distance.target = (self.distance.target / factor).clamp(26.0, 80.0);
+        self.distance.response = PACE;
         self.view = None;
     }
 
@@ -208,12 +256,44 @@ impl Scene {
             View::Inside(side) => (std::f32::consts::PI - 0.42 * side.sign(), 0.12, 56.0, [4.6 * side.sign(), -5.6, 0.0]),
             View::Flat => (0.0, 0.10, 62.0, CENTER),
         };
+        self.aim(yaw, pitch, distance, focus, PACE);
+    }
+
+    fn aim(&mut self, yaw: f32, pitch: f32, distance: f32, focus: P, pace: f32) {
         // Take the short way around.
         let turn = std::f32::consts::TAU;
         self.yaw.target = yaw + ((self.yaw.value - yaw) / turn).round() * turn;
         self.pitch.target = pitch;
         self.distance.target = distance;
         (0..3).for_each(|i| self.focus[i].target = focus[i]);
+        for glide in [&mut self.yaw, &mut self.pitch, &mut self.distance].into_iter().chain(&mut self.focus) {
+            glide.response = pace;
+        }
+    }
+
+    /// Glides to a composed picture, more slowly than between the views.
+    pub fn compose(&mut self, shot: Shot) {
+        self.aim(shot.yaw, shot.pitch, shot.distance, shot.focus, 1.5);
+        self.shift.target = shot.shift;
+        self.mood.target = shot.mood;
+    }
+
+    /// Puts the model back in the middle, in plain light.
+    pub fn leave_shot(&mut self) {
+        (self.shift.target, self.mood.target) = (0.0, 0.0);
+    }
+
+    /// Closes and unfolds everything, whatever the camera is doing.
+    pub fn close(&mut self) {
+        (self.open, self.flat) = (None, false);
+        self.pose();
+    }
+
+    /// Turns the model all the way around, once.
+    pub fn spin(&mut self) {
+        self.look(View::Hero);
+        self.yaw.target += std::f32::consts::TAU;
+        self.yaw.response = 2.2;
     }
 
     /// Turns the cups flat against each other's plane, as they go in the case.
@@ -248,6 +328,12 @@ impl Scene {
         }
     }
 
+    /// Lights a piece up brighter than the pointer does, to be found.
+    pub fn beacon(&mut self, region: Region, side: Side) {
+        self.point_at(Some((region, side)));
+        self.glow.target = 6.0;
+    }
+
     /// Pushes a button in, or lets go of it.
     pub fn push(&mut self, button: Option<Region>) {
         self.press.target = if button.is_some() { 1.0 } else { 0.0 };
@@ -277,6 +363,12 @@ impl Scene {
         Pose::new(self.generation, self.swivel.map(|g| g.value), self.door.map(|g| g.value.max(0.0)))
     }
 
+    /// The projection's scale: a narrow stage keeps its width in view rather than its height. Only
+    /// the part of the stage around the model counts.
+    fn lens(&self, aspect: f32) -> f32 {
+        1.0 / (FOV * 0.5).tan() * (aspect * (1.0 - self.shift.value.abs()) / 0.92).min(1.0)
+    }
+
     /// The camera's position and its right, up and forward axes.
     fn camera(&self) -> (P, [P; 3]) {
         let (sy, cy) = self.yaw.value.sin_cos();
@@ -293,17 +385,17 @@ impl Scene {
         let dot = |a: P| a[0] * eye[0] + a[1] * eye[1] + a[2] * eye[2];
         let view = [r[0], u[0], -f[0], 0.0, r[1], u[1], -f[1], 0.0, r[2], u[2], -f[2], 0.0, -dot(r), -dot(u), dot(f), 1.0];
         let (near, far) = (5.0, 160.0);
-        let scale = lens(aspect);
+        let (scale, shift) = (self.lens(aspect), self.shift.value);
         let depth = far / (near - far);
-        multiply([scale / aspect, 0.0, 0.0, 0.0, 0.0, scale, 0.0, 0.0, 0.0, 0.0, depth, -1.0, 0.0, 0.0, near * depth, 0.0], view)
+        multiply([scale / aspect, 0.0, 0.0, 0.0, 0.0, scale, 0.0, 0.0, -shift, 0.0, depth, -1.0, 0.0, 0.0, near * depth, 0.0], view)
     }
 
     /// What's under a point of the stage, both in points.
     pub fn pick(&self, at: [f32; 2], size: [f32; 2]) -> Option<Hit> {
         let aspect = size[0] / size[1].max(1.0);
         let (eye, [r, u, f]) = self.camera();
-        let (x, y) = (at[0] / size[0] * 2.0 - 1.0, 1.0 - at[1] / size[1] * 2.0);
-        let scale = lens(aspect);
+        let (x, y) = (at[0] / size[0] * 2.0 - 1.0 - self.shift.value, 1.0 - at[1] / size[1] * 2.0);
+        let scale = self.lens(aspect);
         let dir: P = std::array::from_fn(|i| f[i] + r[i] * x * aspect / scale + u[i] * y / scale);
         let length = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
         model::pick(&self.poses(), eye, dir.map(|c| c / length))
@@ -361,18 +453,13 @@ impl Scene {
             up: wide(up, 0.0),
             forward: wide(forward, 0.0),
             highlight: [region, side, self.glow.value, self.presence.value],
-            press: [self.pressed.map_or(-1.0, |r| r as u32 as f32), self.press.value, 0.0, f32::from(u8::from(dark))],
+            press: [self.pressed.map_or(-1.0, |r| r as u32 as f32), self.press.value, self.mood.value, f32::from(u8::from(dark))],
             waves: [mode, self.wave_time, strength, level],
             ripple: [ru, rv, age / RIPPLE_SECONDS, 0.0],
             accent: [accent[0], accent[1], accent[2], 1.0],
             plastic: self.plastic.map(|glide| glide.value),
         }
     }
-}
-
-/// The projection's scale: a narrow stage keeps its width in view rather than its height.
-fn lens(aspect: f32) -> f32 {
-    1.0 / (FOV * 0.5).tan() * (aspect / 0.92).min(1.0)
 }
 
 #[repr(C)]
@@ -409,6 +496,33 @@ mod tests {
         let hit = scene.pick(at, SIZE).expect("the plate is there");
         assert_eq!((hit.region, hit.side), (Region::Plate, Side::Right));
         assert!(hit.local[0].abs() < 0.2 && (hit.local[1] + 0.3).abs() < 0.2, "{hit:?}");
+    }
+
+    #[test]
+    fn it_still_does_with_the_model_to_one_side() {
+        let mut scene = Scene::default();
+        scene.look(View::Right);
+        scene.settle();
+        let size = [1080.0, 720.0];
+        let plate = |scene: &Scene| scene.project(Side::Right, [0.0, -0.3, 2.36], [0.0, 0.0, 1.0], size).0;
+        let before = plate(&scene);
+        scene.shift.target = 0.36;
+        scene.settle();
+        let at = plate(&scene);
+        assert!((at[0] - before[0] - 0.36 * size[0] / 2.0).abs() < 1.0 && (at[1] - before[1]).abs() < 1.0, "{before:?} {at:?}");
+        assert_eq!(scene.pick(at, size).map(|hit| hit.region), Some(Region::Plate));
+    }
+
+    #[test]
+    fn reduced_motion_gets_there_at_once() {
+        let mut scene = Scene::default();
+        scene.look(View::Port);
+        scene.set_waves(Waves::Canceled);
+        scene.step_still(1.0 / 60.0);
+        let there = (scene.yaw.value, scene.wave_time);
+        assert_eq!(scene.yaw.value, scene.yaw.target);
+        let frames = (0..3000).take_while(|_| scene.step_still(1.0 / 60.0)).count();
+        assert!(frames < 600 && (scene.yaw.value, scene.wave_time) == there, "the waves stand still, then go");
     }
 
     #[test]

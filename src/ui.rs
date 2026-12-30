@@ -17,16 +17,20 @@ use crate::language::{fill, tr};
 use crate::protocol::{self as sony, Bands, Command, Headset, NoiseMode, Optimizer};
 use crate::render::STAGE;
 use crate::symbols::symbol;
+use crate::welcome;
 
 pub const TITLEBAR: f32 = 52.0;
 const PANEL: f32 = 336.0;
 /// The window as it opens, and the stage in it.
 pub const WINDOW: (f32, f32) = (1080.0, 720.0);
 pub const STAGE_SIZE: [f32; 2] = [WINDOW.0 - PANEL - MARGIN, WINDOW.1];
-const MARGIN: f32 = 10.0;
+pub const MARGIN: f32 = 10.0;
 
 /// The Settings button's side.
 const GEAR: f32 = 30.0;
+
+/// Where System Settings lets apps use Bluetooth.
+pub const PRIVACY: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth";
 
 const TITLE: TextStyle = TextStyle::new(22.0, 700.0);
 pub const HEADING: TextStyle = TextStyle::new(13.0, 600.0);
@@ -76,11 +80,11 @@ impl Look {
     }
 
     /// Something to press on glass.
-    fn button(&self) -> Color {
+    pub fn button(&self) -> Color {
         if self.dark { Color::WHITE.alpha(0.10) } else { Color::BLACK.alpha(0.06) }
     }
 
-    fn hover(&self) -> Color {
+    pub fn hover(&self) -> Color {
         self.ink.alpha(0.06)
     }
 
@@ -118,6 +122,7 @@ impl Look {
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let look = Look::new(s.prefs.dark(cx.system_dark()));
     s.dark.set(look.dark);
+    s.still.set(cx.is_reduced_motion());
     cx.help_look(look.help());
     if let Some(size) = cx.layout_size("stage") {
         s.stage.set(size);
@@ -130,9 +135,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .fill(tint)
         .system_material(SystemMaterial::Glass)
         .child(stage(s, &look))
-        .child(panel(s, &look))
+        .children(s.welcome.is_none().then(|| panel(s, &look)))
         .child(el().key("titlebar").absolute(0.0, 0.0).w_full().h(TITLEBAR).window_drag())
-        .child(gear(&look))
+        .children(if s.welcome.is_some() { welcome::view(s, &look) } else { Some(gear(&look)) })
 }
 
 /// Opens Settings, from the stage's corner.
@@ -179,16 +184,18 @@ fn stage(s: &State, look: &Look) -> El {
             true
         });
     let leaders = el().key("leaders").absolute(0.0, 0.0).w_full().h_full().inert().live_shape(&s.leaders);
+    let ours = s.welcome.is_none();
     el().key("stage-area")
         .grow(1.0)
         .h_full()
         .clip_soft(0.0)
+        .children((s.scene.mood.value > 0.0 || !ours).then(|| welcome::backdrop(s, look)))
         .child(scene)
         .child(leaders)
         .children(s.spots.iter().map(|spot| label(s, spot, look)))
-        .child(identity(s, look))
-        .children(s.toast.as_ref().map(|(message, _)| toast(message, look)))
-        .child(dock(s, look))
+        .children(ours.then(|| identity(s, look)))
+        .children(s.toast.as_ref().map(|(message, _)| toast(message, if ours { 0.0 } else { welcome::WORDS }, look)))
+        .children(ours.then(|| dock(s, look)))
 }
 
 /// The model's name and how it is, under the window's buttons.
@@ -198,7 +205,8 @@ fn identity(s: &State, look: &Look) -> El {
         Status::Connecting(name) => (name.clone(), Some("Connecting…")),
         Status::Starting => (tr("Headphones").into(), Some("Looking…")),
         Status::Denied => (tr("Headphones").into(), Some("Bluetooth Is Off Limits")),
-        Status::Waiting { .. } => (tr("Headphones").into(), Some("Not Connected")),
+        Status::Asking => (tr("Headphones").into(), Some("Waiting for Your Answer…")),
+        Status::Unasked | Status::Waiting { .. } => (tr("Headphones").into(), Some("Not Connected")),
     };
     let detail = match (detail, s.headset()) {
         (_, Some(headset)) => vitals(headset, look),
@@ -255,6 +263,7 @@ fn label(s: &State, spot: &Spot, look: &Look) -> El {
         Action::Touch => ("Touch Panel", tr(if s.headset().and_then(|h| h.touch) == Some(true) { "On" } else { "Off" }).into()),
         Action::Cushion(side) => ("Cushion", tr(if s.scene.open == Some(side) { "Close" } else { "Open" }).into()),
         Action::Flat => ("Cups", tr(if s.scene.flat { "Unfold" } else { "Fold Flat" }).into()),
+        Action::Power => ("Power Button", tr("Hold").into()),
         Action::Charge => ("USB-C", s.headset().and_then(Headset::charge).map(|b| format!("{}%", b.level)).unwrap_or_default()),
     };
     let name = tr(name);
@@ -270,7 +279,7 @@ fn label(s: &State, spot: &Spot, look: &Look) -> El {
         .live_offset(&spot.at)
         .live_opacity(&spot.opacity)
         .child(words);
-    if spot.shown {
+    if spot.shown && action != Action::Power {
         tag = tag
             .role("button")
             .label(format!("{name}, {value}"))
@@ -292,12 +301,12 @@ fn short_name(mode: NoiseMode) -> &'static str {
     }
 }
 
-fn toast(message: &str, look: &Look) -> El {
+fn toast(message: &str, left: f32, look: &Look) -> El {
     let pill = look
         .glass(row().key("toast").px(16.0).h(34.0).items_center(), 17.0)
         .transition(Transition::offset(0.0, -10.0).combined(Transition::opacity()))
         .child(text(message.to_owned()).font(HEADING).color(look.ink));
-    row().key("toast-place").absolute(0.0, TITLEBAR + 6.0).w_full().justify_center().inert().child(pill)
+    row().key("toast-place").pin(Some(left), Some(TITLEBAR + 6.0), Some(0.0), None).justify_center().inert().child(pill)
 }
 
 // ---- The noise control dock ----
@@ -395,7 +404,21 @@ fn reach_out(s: &State, look: &Look) -> El {
             .child(symbol(icon, 14.0, look.accent))
             .child(text(label).font(HEADING).color(look.ink))
     };
+    let hint = |hint: String| text(hint).key("hint").font(BODY).color(look.soft());
     match &s.status {
+        Status::Unasked => col()
+            .key("unasked")
+            .items_center()
+            .gap(10.0)
+            .child(hint(tr("Oto reaches your headphones over Bluetooth. macOS asks you to allow it.").into()))
+            .child(
+                pill("ask", "headphones", tr("Connect Your Headphones").into())
+                    .role("button")
+                    .label(tr("Connect Your Headphones"))
+                    .focusable(true)
+                    .cursor(Cursor::Pointer)
+                    .on_press(State::ask),
+            ),
         Status::Denied => pill("allow", "hand.raised", tr("Allow Bluetooth in System Settings").into())
             .role("button")
             .label(tr("Allow Bluetooth in System Settings"))
@@ -403,7 +426,7 @@ fn reach_out(s: &State, look: &Look) -> El {
             .cursor(Cursor::Pointer)
             .on_press(|_: &mut State, tx: &mut Tx| {
                 // Nothing to fall back to: the label already says where to go.
-                tx.open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth").ok();
+                tx.open_url(PRIVACY).ok();
             }),
         Status::Waiting { paired, failed } => {
             let buttons = paired.iter().map(|device| {
@@ -420,16 +443,15 @@ fn reach_out(s: &State, look: &Look) -> El {
                     .cursor(Cursor::Pointer)
                     .on_press(move |s: &mut State| s.request(Request::Connect(address.clone())))
             });
-            let hint = match (paired.is_empty(), failed) {
+            let words = match (paired.is_empty(), failed) {
                 (_, Some(name)) => Some(fill("{} didn't answer. Are they on?", name)),
                 (true, None) => Some(tr("Pair your headphones in Bluetooth settings first").to_owned()),
                 _ => None,
             };
-            let hint = hint.map(|hint| text(hint).key("hint").font(BODY).color(look.soft()));
-            col().key("waiting").items_center().gap(10.0).children(hint).child(row().gap(10.0).children(buttons))
+            col().key("waiting").items_center().gap(10.0).children(words.map(hint)).child(row().gap(10.0).children(buttons))
         }
         Status::Connecting(name) => pill("connecting", "antenna.radiowaves.left.and.right", fill("Connecting to {}…", name)),
-        Status::Starting | Status::Connected(_) => el().key("nothing"),
+        Status::Starting | Status::Asking | Status::Connected(_) => el().key("nothing"),
     }
 }
 

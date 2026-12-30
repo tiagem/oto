@@ -6,6 +6,7 @@ use crate::model::Side;
 use crate::protocol::{Bands, Battery, Dialect, Equalizer, Finish, Headset, Noise, NoiseMode, NoiseShape, Optimizer};
 use crate::scene::View;
 use crate::shade::Shade;
+use crate::welcome::Step;
 
 type Scene = (&'static str, fn(&mut State));
 
@@ -81,6 +82,18 @@ fn settle(s: &mut State) {
     s.place_labels(1.0);
 }
 
+/// The welcome at `step`, with the link having said `event`.
+fn welcome(s: &mut State, step: Step, event: Event) {
+    s.stage.set([crate::ui::WINDOW.0, crate::ui::WINDOW.1]);
+    s.hear(event);
+    s.welcome_from(step);
+    settle(s);
+}
+
+fn pair() -> Paired {
+    Paired { name: "WH-1000XM3".into(), address: "00-00-00-00-00-00".into() }
+}
+
 pub const SCENES: &[Scene] = &[
     ("hero", |s| show(s, xm3())),
     ("ambient", |s| {
@@ -127,11 +140,31 @@ pub const SCENES: &[Scene] = &[
         rune::scene_window(crate::settings::window());
     }),
     ("waiting", |s| {
-        s.hear(Event::Waiting(vec![Paired { name: "WH-1000XM3".into(), address: "00-00-00-00-00-00".into() }]));
+        s.hear(Event::Waiting(vec![pair()]));
         settle(s);
     }),
     ("denied", |s| {
         s.hear(Event::Denied);
         settle(s);
     }),
+    ("unasked", |s| {
+        s.hear(Event::Unasked);
+        settle(s);
+    }),
+    ("welcome", |s| welcome(s, Step::Hello, Event::Unasked)),
+    ("welcome-bluetooth", |s| welcome(s, Step::Bluetooth, Event::Unasked)),
+    ("welcome-asking", |s| {
+        welcome(s, Step::Bluetooth, Event::Unasked);
+        s.ask();
+    }),
+    ("welcome-denied", |s| welcome(s, Step::Bluetooth, Event::Denied)),
+    ("welcome-connect", |s| welcome(s, Step::Connect, Event::Waiting(vec![pair()]))),
+    ("welcome-failed", |s| {
+        welcome(s, Step::Connect, Event::Waiting(vec![pair()]));
+        s.hear(Event::Failed(pair().name));
+    }),
+    ("welcome-pair", |s| welcome(s, Step::Connect, Event::Waiting(vec![]))),
+    ("welcome-connecting", |s| welcome(s, Step::Connect, Event::Connecting(pair().name))),
+    ("welcome-explore", |s| welcome(s, Step::Explore, Event::State(Box::new(xm3())))),
+    ("welcome-alone", |s| welcome(s, Step::Explore, Event::Waiting(vec![pair()]))),
 ];
