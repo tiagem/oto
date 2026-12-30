@@ -109,6 +109,10 @@ pub struct State {
     pub backdrop: Live<f32>,
     /// Whether the Mac is set to reduce motion, as the view last saw it.
     pub still: Cell<bool>,
+    /// When it last went from the welcome to the app, or back.
+    pub passage: f64,
+    /// Whether the change under way has to be there at once, for reduced motion.
+    pub abrupt: bool,
     /// The color the headset last said it is.
     own: Shade,
     /// None in snapshots and tests, which leave the Mac alone.
@@ -121,7 +125,7 @@ pub struct State {
     gesture: Gesture,
     /// A short message over the stage, and when it goes.
     pub toast: Option<(String, f64)>,
-    clock: f64,
+    pub clock: f64,
     /// The stage's size and the appearance, as the view last laid them out.
     pub stage: Cell<[f32; 2]>,
     pub dark: Cell<bool>,
@@ -155,6 +159,8 @@ impl Default for State {
             welcome: None,
             backdrop: Live::new(0.0),
             still: Cell::new(false),
+            passage: f64::NEG_INFINITY,
+            abrupt: false,
             own: Shade::default(),
             app: None,
             link: None,
@@ -446,7 +452,10 @@ impl State {
         match region {
             Cushion | Fabric | Driver | Yoke => true,
             UsbPort | UsbRing => self.headset().is_some_and(|headset| headset.charge().is_some()),
-            Plate => side == Side::Right && self.headset().is_some_and(|headset| headset.volume.is_some()),
+            // In the welcome it turns with the rest, or a drag to look around would change the volume.
+            Plate => {
+                self.welcome.is_none() && side == Side::Right && self.headset().is_some_and(|headset| headset.volume.is_some())
+            }
             NoiseButton => self.headset().is_some_and(|headset| headset.noise.is_some()),
             PowerButton => self.headset().is_some(),
             Shell | Lip | JackRing | Jack | Crown | Pad | Arm | Spring => false,
@@ -468,6 +477,11 @@ impl State {
         } else {
             self.scene.point_at(over);
         }
+    }
+
+    /// Whether the pointer has hold of the model.
+    pub fn handling(&self) -> bool {
+        !matches!(self.gesture, Gesture::None)
     }
 
     pub fn leave(&mut self) {
@@ -584,8 +598,8 @@ impl State {
     /// Runs at the start of every frame. True when the view has something new to show.
     pub fn tick(&mut self, now: f64, tx: &mut Tx) -> bool {
         // After a rest the clock jumps; the stage picks up where it was.
-        let passed = (now - self.clock) as f32;
-        self.clock = now;
+        let before = std::mem::replace(&mut self.clock, now);
+        let passed = (now - before) as f32;
         let passed = if passed > 0.1 { 1.0 / 60.0 } else { passed };
         let lit = self.scene.mood.value > 0.0;
         self.make_room();
@@ -596,7 +610,7 @@ impl State {
         }
         self.backdrop.set(welcome::backdrop_opacity(&self.scene));
         let mut changed = self.place_labels(1.0 - (-14.0 * passed.clamp(0.008, 0.1)).exp());
-        changed |= self.notice(tx) || lit != (self.scene.mood.value > 0.0);
+        changed |= self.notice(tx) | self.go_through(before, tx) || lit != (self.scene.mood.value > 0.0);
         if let Some((_, until)) = &self.toast {
             if now >= *until {
                 self.toast = None;
@@ -652,12 +666,12 @@ impl State {
 
     /// Whether a label has anything to do right now.
     fn offers(&self, action: Action) -> bool {
-        if action != Action::Power && !(self.prefs.labels && self.exploring()) {
+        if !self.arrived() || action != Action::Power && !(self.prefs.labels && self.exploring()) {
             return false;
         }
         let headset = self.headset();
         match action {
-            Action::Power => self.welcome.as_ref().is_some_and(|welcome| welcome.step == Step::Connect),
+            Action::Power => self.holding(),
             Action::Noise => headset.is_some_and(|headset| headset.noise.is_some()),
             Action::Touch => headset.is_some_and(|headset| headset.touch.is_some()),
             Action::Charge => headset.is_some_and(|headset| headset.charge().is_some()),
@@ -747,6 +761,23 @@ mod tests {
         assert_eq!(s.toast.as_ref().map(|t| t.0.as_str()), Some("Next Track"));
         click(&mut s, at);
         assert_eq!(s.headset().and_then(|h| h.playing), Some(false));
+    }
+
+    #[test]
+    fn in_the_welcome_the_touch_panel_turns_with_the_model() {
+        let mut s = state("welcome-explore");
+        s.scene.look(View::Right);
+        s.scene.settle();
+        let (at, size) = (on_stage(&s, Side::Right, [0.0, -0.3, 2.36]), s.stage.get());
+        let (before, yaw) = (s.headset().cloned(), s.scene.yaw.target);
+        click(&mut s, at);
+        for by in [[0.0, -60.0], [70.0, 5.0]] {
+            s.press(at, size, 1);
+            s.pull([at[0] + by[0], at[1] + by[1]], by);
+            s.release(by, false, at, &mut Tx::default());
+        }
+        assert_eq!(s.headset().cloned(), before, "no volume, no track and no pause");
+        assert!(s.scene.yaw.target > yaw);
     }
 
     #[test]

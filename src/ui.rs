@@ -20,7 +20,7 @@ use crate::symbols::symbol;
 use crate::welcome;
 
 pub const TITLEBAR: f32 = 52.0;
-const PANEL: f32 = 336.0;
+pub const PANEL: f32 = 336.0;
 /// The window as it opens, and the stage in it.
 pub const WINDOW: (f32, f32) = (1080.0, 720.0);
 pub const STAGE_SIZE: [f32; 2] = [WINDOW.0 - PANEL - MARGIN, WINDOW.1];
@@ -123,6 +123,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let look = Look::new(s.prefs.dark(cx.system_dark()));
     s.dark.set(look.dark);
     s.still.set(cx.is_reduced_motion());
+    let touring = s.welcome.is_some();
+    if touring {
+        // Return is for what has the focus before it's for the step's main button.
+        cx.press_on_return();
+    }
     cx.help_look(look.help());
     if let Some(size) = cx.layout_size("stage") {
         s.stage.set(size);
@@ -134,10 +139,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .h_full()
         .fill(tint)
         .system_material(SystemMaterial::Glass)
+        .children((s.scene.mood.value > 0.0 || touring).then(|| welcome::backdrop(s, &look)))
         .child(stage(s, &look))
-        .children(s.welcome.is_none().then(|| panel(s, &look)))
+        .children(s.panel_fits().then(|| panel(s, &look)))
         .child(el().key("titlebar").absolute(0.0, 0.0).w_full().h(TITLEBAR).window_drag())
-        .children(if s.welcome.is_some() { welcome::view(s, &look) } else { Some(gear(&look)) })
+        .children(if touring { welcome::view(s, &look) } else { s.arrived().then(|| gear(&look)) })
+        // After the words, for Tab to get to those first.
+        .children(s.spots.iter().filter(|_| touring).map(|spot| label(s, spot, &look)))
 }
 
 /// Opens Settings, from the stage's corner.
@@ -163,7 +171,11 @@ fn stage(s: &State, look: &Look) -> El {
     let scene = rune::effect(STAGE)
         .key("stage")
         .role("img")
-        .label(tr("Your headphones. Drag to turn them, press a part to use it."))
+        .label(tr(if s.exploring() {
+            "Your headphones. Drag to turn them, press a part to use it."
+        } else {
+            "Your headphones. Drag to turn them."
+        }))
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
@@ -189,13 +201,12 @@ fn stage(s: &State, look: &Look) -> El {
         .grow(1.0)
         .h_full()
         .clip_soft(0.0)
-        .children((s.scene.mood.value > 0.0 || !ours).then(|| welcome::backdrop(s, look)))
         .child(scene)
         .child(leaders)
-        .children(s.spots.iter().map(|spot| label(s, spot, look)))
-        .children(ours.then(|| identity(s, look)))
+        .children(s.spots.iter().filter(|_| ours && s.arrived()).map(|spot| label(s, spot, look)))
+        .children((ours && s.arrived()).then(|| identity(s, look)))
         .children(s.toast.as_ref().map(|(message, _)| toast(message, if ours { 0.0 } else { welcome::WORDS }, look)))
-        .children(ours.then(|| dock(s, look)))
+        .children((ours && s.arrived()).then(|| dock(s, look)))
 }
 
 /// The model's name and how it is, under the window's buttons.
@@ -492,7 +503,10 @@ fn panel(s: &State, look: &Look) -> El {
                 .scroll(ScrollSpec::default())
                 .child(content),
         );
-    col().key("panel-place").h_full().py(MARGIN).pr(MARGIN).child(glass)
+    // It comes in once the stage has made room, on the way from the welcome.
+    let here = s.welcome.is_none() && s.arrived();
+    let glass = here.then(|| glass.transition(Transition::opacity()));
+    col().key("panel-place").w(PANEL + MARGIN).h_full().py(MARGIN).pr(MARGIN).children(glass)
 }
 
 fn empty(look: &Look) -> El {

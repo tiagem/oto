@@ -12,7 +12,7 @@ use crate::model::{Generation, Region, Side};
 use crate::protocol::NoiseMode;
 use crate::scene::{CENTER, Scene, Shot, View, Waves};
 use crate::symbols::symbol;
-use crate::ui::{BODY, HEADING, Look, MARGIN, PRIVACY, SMALL, WINDOW};
+use crate::ui::{BODY, HEADING, Look, MARGIN, PANEL, PRIVACY, SMALL, WINDOW};
 
 const PAIRING: &str = "x-apple.systempreferences:com.apple.BluetoothSettings";
 
@@ -22,7 +22,16 @@ const WIDTH: f32 = 352.0;
 /// Where the words end and the model has the stage to itself.
 pub const WORDS: f32 = LEFT + WIDTH;
 /// How far right of the middle the model sits, next to the words.
-const ASIDE: f32 = 0.36;
+const ASIDE: f32 = 0.42;
+
+/// Going between the welcome and the app, in seconds: what's there leaves, the stage takes its new
+/// size, and then the rest comes in.
+const CLEARED: f64 = 0.30;
+const SETTLED: f64 = 0.70;
+/// For this long after a step comes up, a press was meant for the one before.
+const FRESH: f64 = 0.5;
+/// How long the model stays where it was dragged to, in the steps that show a picture of it.
+const STRAY: f64 = 0.8;
 
 /// The margin inside a row of things to try.
 const ROW: f32 = 10.0;
@@ -56,7 +65,7 @@ impl Step {
             Step::Hello => Shot { yaw: 1.2, pitch: -0.12, distance: 27.0, focus: [3.8, -6.2, 0.0], shift: 0.42, mood: 1.0 },
             Step::Bluetooth => Shot { yaw: 0.95, pitch: 0.30, distance: 37.0, focus: [3.0, -5.6, 0.0], shift: 0.42, mood: 1.0 },
             Step::Connect => Shot { yaw: -2.30, pitch: -0.26, distance: 27.0, focus: [-6.4, -7.3, -3.0], shift: 0.47, mood: 1.0 },
-            Step::Explore => Shot { yaw: 0.62, pitch: 0.14, distance: 63.0, focus: CENTER, shift: ASIDE, mood: 0.45 },
+            Step::Explore => Shot { yaw: 0.62, pitch: 0.14, distance: 66.0, focus: CENTER, shift: ASIDE, mood: 0.45 },
         }
     }
 }
@@ -111,8 +120,12 @@ pub struct Welcome {
     tried: Vec<Try>,
     /// The noise mode when there was one to change.
     mode: Option<NoiseMode>,
-    /// The title a screen reader last heard.
-    said: String,
+    /// The title and the text a screen reader last heard.
+    said: (String, String),
+    /// When this step came up.
+    since: f64,
+    /// Where the camera was dragged to, and when.
+    stray: Option<([f32; 3], f64)>,
 }
 
 /// What a button does.
@@ -136,7 +149,7 @@ struct Button {
 struct Page {
     title: String,
     body: String,
-    /// The one Return presses. Without it, what the page is waiting for.
+    /// The one Return presses when nothing has the focus. Without it, what the page is waiting for.
     main: Result<Button, String>,
     others: Vec<Button>,
 }
@@ -149,7 +162,9 @@ impl State {
             seen: Step::ALL.into_iter().filter(|before| *before < step).collect(),
             tried: Vec::new(),
             mode: None,
-            said: String::new(),
+            said: Default::default(),
+            since: self.clock,
+            stray: None,
         });
         self.enter(step.fits(&self.status));
     }
@@ -158,8 +173,47 @@ impl State {
     pub fn welcome_again(&mut self) {
         self.show_window();
         if self.welcome.is_none() {
+            self.pass();
             self.welcome_from(Step::Hello);
         }
+    }
+
+    /// Starts the way between the welcome and the app, or is there already with reduced motion.
+    fn pass(&mut self) {
+        self.abrupt = self.still.get();
+        if self.abrupt {
+            // The labels are placed before the layout says so.
+            let [width, height] = self.stage.get();
+            let panel = if self.welcome.is_none() { PANEL + MARGIN } else { -PANEL - MARGIN };
+            self.stage.set([width + panel, height]);
+        }
+        self.passage = if self.still.get() { f64::NEG_INFINITY } else { self.clock };
+    }
+
+    fn passed(&self) -> f64 {
+        self.clock - self.passage
+    }
+
+    /// Whether the panel has its place next to the stage.
+    pub fn panel_fits(&self) -> bool {
+        self.welcome.is_none() == (self.passed() >= CLEARED)
+    }
+
+    /// Whether everything is in place, and what belongs there can come in.
+    pub fn arrived(&self) -> bool {
+        self.passed() >= SETTLED
+    }
+
+    /// Keeps the frames coming on the way. True when the view has something to change.
+    pub fn go_through(&mut self, before: f64, tx: &mut Tx) -> bool {
+        if std::mem::take(&mut self.abrupt) {
+            tx.instant();
+        }
+        let next = [CLEARED, SETTLED].map(|mark| self.passage + mark).into_iter().find(|at| *at > self.clock);
+        if let Some(at) = next {
+            tx.wake_at(at);
+        }
+        [CLEARED, SETTLED].iter().any(|mark| (before - self.passage < *mark) != (self.passed() < *mark))
     }
 
     /// Whether the model's parts can be used. In the welcome, only once it gets to them.
@@ -175,7 +229,22 @@ impl State {
                 self.enter(next);
             }
             self.know_them();
+            self.point_out();
         }
+    }
+
+    /// Lights the button to hold, while there's a reason to.
+    fn point_out(&mut self) {
+        if self.holding() {
+            self.scene.beacon(Region::PowerButton, Side::Left);
+        } else if !self.exploring() {
+            self.scene.point_at(None);
+        }
+    }
+
+    /// Whether the welcome is asking to hold the power button.
+    pub fn holding(&self) -> bool {
+        self.welcome.as_ref().is_some_and(|welcome| welcome.step == Step::Connect) && matches!(self.status, Status::Waiting { .. })
     }
 
     /// Shows the shape of the pair that's about to connect, going by its name.
@@ -193,6 +262,7 @@ impl State {
             welcome.seen.push(welcome.step);
             welcome.step = step;
         }
+        (welcome.since, welcome.stray) = (self.clock, None);
         self.scene.close();
         self.scene.point_at(None);
         self.know_them();
@@ -200,19 +270,18 @@ impl State {
             self.scene.look(View::Hero);
         }
         self.scene.compose(step.shot());
-        if step == Step::Connect {
-            // The button to hold.
-            self.scene.beacon(Region::PowerButton, Side::Left);
-        }
+        self.point_out();
         self.keep_progress(Progress::At(step));
         self.follow();
     }
 
     /// Goes to the app, for good.
     pub fn leave_welcome(&mut self) {
-        if self.welcome.take().is_none() {
+        if self.welcome.is_none() {
             return;
         }
+        self.pass();
+        self.welcome = None;
         self.keep_progress(Progress::Done);
         self.scene.point_at(None);
         self.scene.set_open(None);
@@ -236,11 +305,35 @@ impl State {
         }
     }
 
-    /// Moves the model over in a narrow window, where it would end up behind the words.
+    /// Keeps the model clear of the words: further over in a narrow window, and further away in the
+    /// views that would bring it over them.
     pub fn make_room(&mut self) {
-        if let Some(welcome) = &self.welcome {
-            let missing = 1.0 - self.stage.get()[0] / WINDOW.0;
-            self.scene.shift.target = welcome.step.shot().shift + 0.6 * missing.max(0.0);
+        let Some(step) = self.welcome.as_ref().map(|welcome| welcome.step) else { return };
+        let shot = step.shot();
+        let (distance, shift) = match (step, self.scene.view) {
+            (Step::Explore, None) => (self.scene.distance.target.max(44.0), ASIDE),
+            (Step::Explore, Some(view)) => room(view),
+            _ => (self.scene.distance.target, shot.shift),
+        };
+        let missing = 1.0 - self.stage.get()[0] / WINDOW.0;
+        self.scene.distance.target = distance;
+        self.scene.shift.target = shift + 0.6 * missing.max(0.0);
+        if step != Step::Explore {
+            self.bring_back(shot);
+        }
+    }
+
+    /// Goes back to the step's picture a moment after the model was dragged away from it.
+    fn bring_back(&mut self, shot: Shot) {
+        let held = self.handling();
+        let Some(welcome) = &mut self.welcome else { return };
+        let at = [self.scene.yaw.target, self.scene.pitch.target, self.scene.distance.target];
+        if self.scene.shows(shot) {
+            welcome.stray = None;
+        } else if held || welcome.stray.is_none_or(|(before, _)| before != at) {
+            welcome.stray = Some((at, self.clock));
+        } else if welcome.stray.is_some_and(|(_, since)| self.clock - since > STRAY) {
+            self.scene.compose(shot);
         }
     }
 
@@ -268,11 +361,22 @@ impl State {
         }
         let changed = welcome.tried.len() != before;
         let page = self.page();
-        if let (Some(page), Some(welcome)) = (page, &mut self.welcome)
-            && welcome.said != page.title
-        {
-            tx.announce(format!("{}. {}", page.title, page.body), LiveRegion::Polite);
-            welcome.said = page.title;
+        if let (Some(page), Some(welcome)) = (page, &mut self.welcome) {
+            let waiting = page.main.err().unwrap_or_default();
+            let words =
+                (page.title, [page.body, waiting].into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" "));
+            if welcome.said != words {
+                // Only what's new.
+                let news = if welcome.said.0 == words.0 { words.1.clone() } else { format!("{}. {}", words.0, words.1) };
+                tx.announce(news, LiveRegion::Polite);
+                welcome.said = words;
+                // One set of words for the other, with nothing in between.
+                self.abrupt = self.still.get();
+            }
+        }
+        // It has to notice when the model has been left alone.
+        if let Some((_, since)) = self.welcome.as_ref().and_then(|welcome| welcome.stray) {
+            tx.wake_at(since + STRAY + 0.02);
         }
         changed
     }
@@ -288,7 +392,7 @@ impl State {
         match what {
             Try::Turn => {
                 self.scene.set_open(None);
-                self.scene.spin();
+                self.scene.spin(self.still.get());
                 if let Some(welcome) = &mut self.welcome
                     && !welcome.tried.contains(&what)
                 {
@@ -305,6 +409,9 @@ impl State {
     }
 
     fn welcome_act(&mut self, act: &Act, tx: &mut Tx) {
+        if self.welcome.as_ref().is_some_and(|welcome| self.clock - welcome.since < FRESH) {
+            return;
+        }
         match act {
             Act::Next => self.enter(Step::Connect.fits(&self.status)),
             Act::Ask => self.ask(),
@@ -317,9 +424,12 @@ impl State {
         }
     }
 
-    /// Return and Escape, when nothing with the focus wants them.
+    /// Return and Escape, when nothing has the focus or what has it doesn't want them.
     pub fn welcome_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
         let Some(page) = self.page() else { return false };
+        if tx.key_repeat() {
+            return matches!(event.key, Key::Enter | Key::Escape);
+        }
         match (&event.key, page.main) {
             (Key::Enter, Ok(button)) => self.welcome_act(&button.act, tx),
             (Key::Escape, _) => self.leave_welcome(),
@@ -338,7 +448,7 @@ impl State {
         match (welcome.step, &self.status) {
             (Step::Hello, _) => page(
                 "Your headphones, up close",
-                "Noise control, the equalizer and every other setting, around a model you can turn, open and press like the real thing.",
+                "Adjust noise control and the equalizer from your Mac. Turn the model, open the cushions and try the buttons.",
                 Ok(button("Get Started", Act::Next)),
                 vec![],
             ),
@@ -356,14 +466,14 @@ impl State {
             ),
             (Step::Bluetooth, _) => page(
                 "First, Bluetooth",
-                "Oto uses it to read and change your headphones' settings, and for nothing else. macOS asks you next: choose Allow.",
+                "Oto uses Bluetooth to check the battery, adjust sound and control playback. Choose Allow when macOS asks.",
                 Ok(button("Continue", Act::Ask)),
                 vec![],
             ),
             (Step::Connect, Status::Waiting { paired, failed }) => {
                 let body = match failed {
                     Some(name) => fill("{} didn't answer. Check that they're on and close to this Mac.", name),
-                    None => tr("Hold the power button until they start. Oto takes it from there.").to_owned(),
+                    None => tr("On the headphones, hold the power button until they start.").to_owned(),
                 };
                 let title = tr("Turn them on").to_owned();
                 if paired.is_empty() && failed.is_some() {
@@ -391,8 +501,7 @@ impl State {
                     Status::Connecting(name) => fill("Connecting to {}…", name),
                     _ => tr("Looking for your headphones…").to_owned(),
                 };
-                let body = tr("This takes a second or two.").to_owned();
-                Some(Page { title, body, main: Err(tr("One Moment…").to_owned()), others: vec![later()] })
+                Some(Page { title, body: String::new(), main: Err(tr("One Moment…").to_owned()), others: vec![later()] })
             }
             (Step::Explore, _) if self.tries().iter().all(|what| welcome.tried.contains(what)) => page(
                 "That's all there is to it",
@@ -402,7 +511,7 @@ impl State {
             ),
             (Step::Explore, _) => page(
                 "Now try them out",
-                "The parts work like the real ones. Try these on the model, or press one here to see it done.",
+                "The parts work like the real ones. Try these on the model, or press one here and Oto does it for you.",
                 Ok(button("Start Using Oto", Act::Finish)),
                 vec![],
             ),
@@ -436,6 +545,17 @@ pub fn backdrop_opacity(scene: &Scene) -> f32 {
     (scene.mood.value * 2.5).clamp(0.0, 1.0)
 }
 
+/// How far the camera is in each view, and how far over, for the model and its waves to be next to
+/// the words.
+fn room(view: View) -> (f32, f32) {
+    match view {
+        View::Hero | View::Flat => (66.0, ASIDE),
+        View::Buttons => (48.0, 0.50),
+        View::Right | View::Port => (50.0, 0.46),
+        View::Inside(_) => (65.0, 0.50),
+    }
+}
+
 /// The colored light behind the model. It goes with the scene's.
 pub fn backdrop(s: &State, look: &Look) -> El {
     let (warm, cool) = if look.dark {
@@ -461,18 +581,29 @@ pub fn backdrop(s: &State, look: &Look) -> El {
 
 /// The words, over the stage.
 pub fn view(s: &State, look: &Look) -> Option<El> {
-    let (welcome, page) = (s.welcome.as_ref()?, s.page()?);
+    let (welcome, page) = (s.welcome.as_ref().filter(|_| s.arrived())?, s.page()?);
+    // With reduced motion the words change at once: two sets would be on top of each other.
+    let change = if s.still.get() { Transition::none() } else { Transition::offset(0.0, 14.0).combined(Transition::opacity()) };
     let words = col()
         .key(format!("page-{}", page.title))
         .w_full()
         .gap(12.0)
-        .transition(Transition::offset(0.0, 14.0).combined(Transition::opacity()))
+        .transition(change)
         .children((welcome.step == Step::Explore).then(|| connected(s, look)).flatten())
-        .child(text(page.title).role("heading").w_full().wrap().text_wrap(TextWrap::Balance).font(TITLE).color(look.ink))
-        .child(text(page.body).w_full().wrap().font(TEXT).color(look.soft()));
+        .child(
+            text(unbroken(&page.title))
+                .role("heading")
+                .label(page.title)
+                .w_full()
+                .wrap()
+                .text_wrap(TextWrap::Balance)
+                .font(TITLE)
+                .color(look.ink),
+        )
+        .children((!page.body.is_empty()).then(|| text(page.body).w_full().wrap().font(TEXT).color(look.soft())));
     let main = match page.main {
         Ok(button) => main_button(&button.label, look).focusable(true).cursor(Cursor::Pointer).on_press(press(button.act)),
-        Err(waiting) => main_button(&waiting, look).opacity(0.5).disabled(true),
+        Err(waiting) => waiting_line(&waiting, look),
     };
     let others = page.others.into_iter().enumerate().map(|(i, button)| {
         quiet_button(&format!("welcome-other-{i}"), &button.label, look)
@@ -517,7 +648,8 @@ pub fn view(s: &State, look: &Look) -> Option<El> {
     // Keeps what the camera brings close from showing through the words.
     let shade = el().key("welcome-shade").absolute(0.0, 0.0).w(WORDS + 40.0).h_full().inert().linear_gradient(
         std::f32::consts::FRAC_PI_2,
-        [(0.0, 1.0), (0.35, 1.0), (0.75, 0.45), (1.0, 0.0)].map(|(at, share)| (at, ground(look).alpha(share))),
+        [(0.0, 1.0), (0.35, 1.0), (0.55, 0.82), (0.75, 0.45), (0.9, 0.12), (1.0, 0.0)]
+            .map(|(at, share)| (at, ground(look).alpha(share))),
     );
     let skip = (welcome.step != Step::Explore).then(|| {
         quiet_button("welcome-skip", tr("Skip"), look)
@@ -553,6 +685,24 @@ fn main_button(label: &str, look: &Look) -> El {
         .radius(20.0)
         .fill(look.accent)
         .child(text(label.to_owned()).font(TextStyle::new(14.0, 600.0)).color(ink))
+}
+
+/// What the page is waiting for, in the main button's place.
+fn waiting_line(words: &str, look: &Look) -> El {
+    let light = el().size(16.0, 16.0).radius(8.0).center().fill(look.accent.alpha(0.24));
+    row()
+        .key("welcome-waiting")
+        .h(40.0)
+        .pr(12.0)
+        .gap(9.0)
+        .items_center()
+        .child(light.child(el().size(8.0, 8.0).radius(4.0).fill(look.accent)))
+        .child(text(words.to_owned()).font(TextStyle::new(14.0, 500.0)).color(look.ink))
+}
+
+/// Keeps names like WH-1000XM3 on one line: a word joiner on each side of a hyphen.
+fn unbroken(text: &str) -> String {
+    text.replace('-', "\u{2060}-\u{2060}")
 }
 
 fn quiet_button(key: &str, label: &str, look: &Look) -> El {
@@ -649,7 +799,7 @@ fn dots(s: &State, look: &Look) -> Option<El> {
 
 #[cfg(test)]
 mod tests {
-    use rune::Mods;
+    use rune::{Env, Mods, Runtime};
 
     use super::*;
     use crate::bluetooth::Event;
@@ -679,8 +829,18 @@ mod tests {
         s.page().map(|page| page.title).unwrap_or_default()
     }
 
-    /// Presses the main button, as Return does.
+    /// Lets a second go by.
+    fn wait(s: &mut State) {
+        s.tick(s.clock + 1.0, &mut Tx::default());
+    }
+
+    /// Presses the main button, as Return does, once the step has been there for a while.
     fn go_on(s: &mut State) -> bool {
+        wait(s);
+        press_return(s)
+    }
+
+    fn press_return(s: &mut State) -> bool {
         s.welcome_key(&KeyEvent { key: Key::Enter, mods: Mods::default() }, &mut Tx::default())
     }
 
@@ -735,6 +895,7 @@ mod tests {
         s.hear(Event::Waiting(vec![]));
         assert_eq!(step(&s), Some(Step::Connect));
         let mut s = scene("welcome-denied");
+        wait(&mut s);
         s.welcome_act(&Act::Explore, &mut Tx::default());
         s.hear(Event::Denied);
         assert_eq!(step(&s), Some(Step::Explore), "and it isn't brought up again");
@@ -784,6 +945,140 @@ mod tests {
         assert_eq!(step(&s), Some(Step::Hello));
         go_on(&mut s);
         assert_eq!((step(&s), s.prefs.welcome), (Some(Step::Explore), Progress::Done));
+    }
+
+    #[test]
+    fn a_second_return_does_not_skip_what_it_did_not_see() {
+        let mut s = first_launch();
+        s.hear(Event::Unasked);
+        go_on(&mut s);
+        press_return(&mut s);
+        assert!(matches!(s.status, Status::Unasked), "nobody has read about Bluetooth yet");
+        go_on(&mut s);
+        assert!(matches!(s.status, Status::Asking));
+    }
+
+    /// The window on a scene, with what `keys` do to it a second later.
+    fn typed(name: &str, keys: &[Key]) -> State {
+        let mut window = Runtime::new(scene(name), crate::ui::view, crate::ui::WINDOW, Env::default());
+        window.frame(0.0);
+        window.state.clock = 1.0;
+        for key in keys {
+            window.key(KeyEvent { key: key.clone(), mods: Mods::default() });
+            window.frame(1.0);
+        }
+        window.state
+    }
+
+    #[test]
+    fn return_is_for_what_has_the_focus() {
+        // Each step's main button is the first Tab gets to.
+        let s = typed("welcome-bluetooth", &[Key::Tab, Key::Enter]);
+        assert!(matches!(s.status, Status::Asking));
+        // Then Skip, or the other way on.
+        let s = typed("welcome-bluetooth", &[Key::Tab, Key::Tab, Key::Enter]);
+        assert!(s.welcome.is_none() && matches!(s.status, Status::Unasked));
+        let s = typed("welcome-denied", &[Key::Tab, Key::Tab, Key::Enter]);
+        assert_eq!(step(&s), Some(Step::Explore));
+        // The things to try come before the labels on the model.
+        let s = typed("welcome-explore", &[Key::Tab, Key::Tab, Key::Enter]);
+        assert_eq!((s.scene.open, step(&s)), (Some(Side::Right), Some(Step::Explore)));
+    }
+
+    #[test]
+    fn the_welcome_leaves_before_the_app_comes_in() {
+        let mut s = scene("welcome-explore");
+        wait(&mut s);
+        assert!(!s.panel_fits() && s.arrived());
+        s.leave_welcome();
+        assert!(!s.panel_fits() && !s.arrived(), "first the words go");
+        s.tick(s.clock + CLEARED + 0.01, &mut Tx::default());
+        assert!(s.panel_fits() && !s.arrived(), "then the stage makes room");
+        s.tick(s.clock + SETTLED - CLEARED, &mut Tx::default());
+        assert!(s.panel_fits() && s.arrived());
+        // Nothing moves with reduced motion, so there's nothing to wait for.
+        let mut s = scene("welcome-explore");
+        wait(&mut s);
+        s.still.set(true);
+        s.leave_welcome();
+        assert!(s.panel_fits() && s.arrived());
+    }
+
+    #[test]
+    fn the_model_goes_back_after_being_dragged() {
+        let mut s = scene("welcome");
+        let shot = Step::Hello.shot();
+        s.scene.orbit(300.0, 40.0);
+        s.tick(s.clock + 0.1, &mut Tx::default());
+        assert!(!s.scene.shows(shot));
+        wait(&mut s);
+        assert!(s.scene.shows(shot));
+    }
+
+    #[test]
+    fn the_button_is_only_pointed_out_while_it_helps() {
+        let mut s = scene("welcome-connect");
+        let named = |s: &mut State| {
+            s.place_labels(1.0);
+            s.spots.iter().any(|spot| spot.action == Action::Power && spot.shown)
+        };
+        assert!(named(&mut s) && s.scene.hover.is_some());
+        s.hear(Event::Connecting("WH-1000XM3".into()));
+        assert!(!named(&mut s) && s.scene.hover.is_none());
+        s.hear(Event::Failed("WH-1000XM3".into()));
+        assert!(named(&mut s) && s.scene.hover.is_some());
+    }
+
+    #[test]
+    fn a_screen_reader_hears_every_change() {
+        let mut s = scene("welcome-bluetooth");
+        s.notice(&mut Tx::default());
+        let title = s.welcome.as_ref().unwrap().said.0.clone();
+        s.ask();
+        s.notice(&mut Tx::default());
+        let said = &s.welcome.as_ref().unwrap().said;
+        assert!(said.0 == title && said.1.contains("Choose Allow in the window"), "{said:?}");
+    }
+
+    /// Nothing of the model or its waves is behind the words, from the smallest window up.
+    #[test]
+    fn the_words_stay_clear() {
+        const CLEAR: f32 = 424.0;
+        for size in [[900.0, 620.0], [1080.0, 720.0], [1500.0, 860.0]] {
+            for generation in Generation::ALL {
+                for view in [
+                    View::Hero,
+                    View::Flat,
+                    View::Buttons,
+                    View::Right,
+                    View::Port,
+                    View::Inside(Side::Left),
+                    View::Inside(Side::Right),
+                ] {
+                    let mut s = scene("welcome-explore");
+                    s.scene.generation = generation;
+                    match view {
+                        View::Inside(side) => s.scene.set_open(Some(side)),
+                        View::Flat => s.scene.set_flat(true),
+                        view => s.scene.look(view),
+                    }
+                    s.stage.set(size);
+                    s.make_room();
+                    s.scene.settle();
+                    let model = (0..400)
+                        .map(|i| [(i % 20) as f32 / 20.0 * CLEAR, (i / 20) as f32 / 19.0 * size[1]])
+                        .find(|at| s.scene.pick(*at, size).is_some());
+                    let waves = Side::BOTH
+                        .into_iter()
+                        .flat_map(|side| (0..24).map(move |i| (side, i as f32 / 24.0 * std::f32::consts::TAU)))
+                        .map(|(side, turn)| {
+                            s.scene.project(side, [4.0 * turn.cos(), 4.8 * turn.sin() - 0.3, 9.0], [0.0, 0.0, 1.0], size).0[0]
+                        })
+                        .fold(f32::MAX, f32::min);
+                    assert!(model.is_none() && waves > CLEAR, "{size:?} {generation:?} {view:?}: {model:?}, waves from {waves}");
+                }
+            }
+        }
     }
 
     #[test]

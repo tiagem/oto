@@ -291,8 +291,22 @@ impl Scene {
         self.pose();
     }
 
-    /// Turns the model all the way around, once.
-    pub fn spin(&mut self) {
+    /// Whether the camera is where `shot` has it, or on its way.
+    pub fn shows(&self, shot: Shot) -> bool {
+        let turn = std::f32::consts::TAU;
+        let off = (self.yaw.target - shot.yaw) / turn;
+        (off - off.round()).abs() < 1e-3
+            && (self.pitch.target - shot.pitch).abs() < 1e-3
+            && (self.distance.target - shot.distance).abs() < 1e-3
+    }
+
+    /// Turns the model all the way around, once. Standing still, that would show nothing: it goes
+    /// to another side instead.
+    pub fn spin(&mut self, still: bool) {
+        if still {
+            self.orbit(210.0, 0.0);
+            return;
+        }
         self.look(View::Hero);
         self.yaw.target += std::f32::consts::TAU;
         self.yaw.response = 2.2;

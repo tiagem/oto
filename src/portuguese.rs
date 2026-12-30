@@ -32,6 +32,7 @@ pub fn text(english: &str) -> Option<&str> {
         "Your headphones. Drag to turn them, press a part to use it." => {
             "Os seus auscultadores. Arraste para os rodar, prima uma peça para a usar."
         }
+        "Your headphones. Drag to turn them." => "Os seus auscultadores. Arraste para os rodar.",
         "Touch Panel" => "Painel tátil",
         "Touch Panel On" => "Painel tátil ligado",
         "Touch Panel Off" => "Painel tátil desligado",
@@ -87,15 +88,14 @@ pub fn text(english: &str) -> Option<&str> {
         "Skip" => "Saltar",
         "Step {} of {}" => "Passo {} de {}",
         "Your headphones, up close" => "Os seus auscultadores, de perto",
-        "Noise control, the equalizer and every other setting, around a model you can turn, open and press like the real thing." => {
-            "O controlo de ruído, o equalizador e todas as outras definições, à volta de um modelo que pode rodar, abrir e \
-             premir como os verdadeiros."
+        "Adjust noise control and the equalizer from your Mac. Turn the model, open the cushions and try the buttons." => {
+            "Ajuste o controlo de ruído e o equalizador no Mac. Rode o modelo, abra as almofadas e experimente os botões."
         }
         "Get Started" => "Começar",
         "First, Bluetooth" => "Primeiro, o Bluetooth",
-        "Oto uses it to read and change your headphones' settings, and for nothing else. macOS asks you next: choose Allow." => {
-            "O Oto usa-o para ler e alterar as definições dos auscultadores, e para mais nada. A seguir, o macOS pede-lhe \
-             autorização: escolha Permitir."
+        "Oto uses Bluetooth to check the battery, adjust sound and control playback. Choose Allow when macOS asks." => {
+            "O Oto usa o Bluetooth para consultar a bateria, ajustar o som e controlar a reprodução. Escolha Permitir \
+             quando o macOS perguntar."
         }
         "Continue" => "Continuar",
         "Choose Allow in the window from macOS." => "Escolha Permitir na janela do macOS.",
@@ -112,21 +112,20 @@ pub fn text(english: &str) -> Option<&str> {
              definições de Bluetooth."
         }
         "Open Bluetooth Settings" => "Abrir definições de Bluetooth",
-        "Hold the power button until they start. Oto takes it from there." => {
-            "Mantenha premido o botão de ligar até arrancarem. O Oto trata do resto."
+        "On the headphones, hold the power button until they start." => {
+            "Nos auscultadores, mantenha premido o botão de ligar até arrancarem."
         }
         "{} didn't answer. Check that they're on and close to this Mac." => {
             "{} sem resposta. Veja se estão ligados e perto deste Mac."
         }
         "One Moment…" => "Um momento…",
-        "This takes a second or two." => "Demora um ou dois segundos.",
         "Looking for your headphones…" => "À procura dos auscultadores…",
         "Power Button" => "Botão de ligar",
         "Hold" => "Mantenha premido",
         "{} connected" => "{} ligados",
         "Now try them out" => "Agora, experimente",
-        "The parts work like the real ones. Try these on the model, or press one here to see it done." => {
-            "As peças funcionam como as verdadeiras. Experimente no modelo, ou prima aqui para ver como se faz."
+        "The parts work like the real ones. Try these on the model, or press one here and Oto does it for you." => {
+            "As peças funcionam como as verdadeiras. Experimente no modelo, ou prima aqui e o Oto faz por si."
         }
         "Turn them" => "Rode-os",
         "Drag to look around. Pinch to get closer." => "Arraste para rodar. Afaste dois dedos para se aproximar.",
