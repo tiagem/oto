@@ -53,9 +53,9 @@ impl Step {
 
     fn shot(self) -> Shot {
         match self {
-            Step::Hello => Shot { yaw: 1.2, pitch: -0.12, distance: 25.0, focus: [3.8, -6.2, 0.0], shift: 0.42, mood: 1.0 },
+            Step::Hello => Shot { yaw: 1.2, pitch: -0.12, distance: 27.0, focus: [3.8, -6.2, 0.0], shift: 0.42, mood: 1.0 },
             Step::Bluetooth => Shot { yaw: 0.95, pitch: 0.30, distance: 37.0, focus: [3.0, -5.6, 0.0], shift: 0.42, mood: 1.0 },
-            Step::Connect => Shot { yaw: -3.45, pitch: -0.05, distance: 16.0, focus: [-6.0, -8.0, -0.6], shift: 0.42, mood: 1.0 },
+            Step::Connect => Shot { yaw: -2.30, pitch: -0.26, distance: 27.0, focus: [-6.4, -7.3, -3.0], shift: 0.47, mood: 1.0 },
             Step::Explore => Shot { yaw: 0.62, pitch: 0.14, distance: 63.0, focus: CENTER, shift: ASIDE, mood: 0.45 },
         }
     }
@@ -655,6 +655,7 @@ mod tests {
     use crate::bluetooth::Event;
     use crate::demo;
     use crate::prefs::Prefs;
+    use crate::scene::CLOSEST;
 
     fn scene(name: &str) -> State {
         let mut state = State::default();
@@ -827,6 +828,13 @@ mod tests {
         let mut s = scene("welcome-asking");
         s.hear(Event::Waiting(vec![Paired { name: "WH-1000XM5".into(), address: String::new() }]));
         assert_eq!(s.scene.generation, Generation::Xm5);
+    }
+
+    #[test]
+    fn no_picture_is_closer_than_the_model_is_made_for() {
+        for step in Step::ALL {
+            assert!(step.shot().distance >= CLOSEST, "{step:?}");
+        }
     }
 
     #[test]

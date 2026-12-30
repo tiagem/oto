@@ -9,6 +9,8 @@ use crate::shade::Shade;
 pub const CENTER: P = [0.0, -3.55, 0.0];
 const FOV: f32 = 0.46;
 const HERO: f32 = 63.0;
+/// As near as the camera gets. Any closer, the mesh and the leather show how they're made.
+pub const CLOSEST: f32 = 26.0;
 
 /// A damped spring toward a target.
 #[derive(Clone, Copy, Debug)]
@@ -241,7 +243,7 @@ impl Scene {
     }
 
     pub fn zoom(&mut self, factor: f32) {
-        self.distance.target = (self.distance.target / factor).clamp(26.0, 80.0);
+        self.distance.target = (self.distance.target / factor).clamp(CLOSEST, 80.0);
         self.distance.response = PACE;
         self.view = None;
     }

@@ -166,7 +166,7 @@ impl Default for State {
                 spot(Action::Cushion(Side::Right), Side::Right, [0.0, 0.0, -1.0], [-44.0, -58.0]),
                 spot(Action::Flat, Side::Right, [0.0, 0.0, 1.0], [50.0, -34.0]),
                 spot(Action::Charge, Side::Right, [0.0, -1.0, 0.0], [54.0, 40.0]),
-                spot(Action::Power, Side::Left, rim(POWER_BUTTON), [-60.0, -44.0]),
+                spot(Action::Power, Side::Left, rim(POWER_BUTTON), [70.0, 36.0]),
             ],
             leaders: LiveShape::new(Shape::new()),
             gesture: Gesture::None,

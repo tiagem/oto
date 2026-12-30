@@ -332,7 +332,8 @@ fn fs(v: Varying) -> @location(0) vec4<f32> {
     // Leather and plastic grain. It fades out before it would shimmer.
     if grain > 0.0 {
         let p = v.local * scale;
-        let fade = grain * (1.0 - smoothstep(0.35, 1.1, length(fwidth(p))));
+        // The colored lights graze the surface, where the same grain would look coarse.
+        let fade = grain * (1.0 - 0.75 * scene.press.z) * (1.0 - smoothstep(0.35, 1.1, length(fwidth(p))));
         if fade > 0.0 {
             let e = 0.35;
             let h = noise(p);
