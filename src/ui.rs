@@ -26,6 +26,12 @@ pub const WINDOW: (f32, f32) = (1080.0, 720.0);
 pub const STAGE_SIZE: [f32; 2] = [WINDOW.0 - PANEL - MARGIN, WINDOW.1];
 pub const MARGIN: f32 = 10.0;
 
+/// The height of a label on the stage.
+const TAG: f32 = 38.0;
+
+/// Where the title and the line under it are on the stage: left, top, width and height.
+pub const TITLE_AREA: [f32; 4] = [24.0, TITLEBAR + 4.0, 152.0, 48.0];
+
 /// The Settings button's side.
 const GEAR: f32 = 30.0;
 
@@ -49,17 +55,19 @@ pub struct Look {
     pub ink: Color,
     pub accent: Color,
     pub kit: Kit,
+    /// The setting whose help stays open, as in [`State::explained`].
+    explained: Option<String>,
 }
 
 impl Look {
-    pub fn new(dark: bool) -> Look {
+    pub fn new(s: &State, dark: bool) -> Look {
         let accent = if dark { Color::srgb(0xf0_9a62) } else { Color::srgb(0xb4_5a22) };
         let (bg, fg) =
             if dark { (Color::srgb(0x1b_1b1d), Color::srgb(0xf5_f5f7)) } else { (Color::srgb(0xf4_f4f6), Color::srgb(0x1d_1d1f)) };
         let mut kit = Kit::from_palette(PaletteSeed { bg, fg, accent });
         // White in both appearances, as the system's are.
         (kit.c.knob, kit.c.knob_on) = (Color::WHITE, Color::WHITE);
-        Look { dark, ink: fg, accent, kit }
+        Look { dark, ink: fg, accent, kit, explained: s.explained.clone() }
     }
 
     pub fn soft(&self) -> Color {
@@ -88,7 +96,8 @@ impl Look {
         self.ink.alpha(0.06)
     }
 
-    /// How tooltips look. They come up sooner than the system's, which are easy to miss.
+    /// How tooltips look. They come up sooner than the system's, which are easy to miss. They don't
+    /// fade: with the stage moving, Rune leaves the tooltip at the fade's first, see-through frame.
     pub fn help(&self) -> HelpLook {
         HelpLook::system(self.dark)
             .font(TextStyle::new(12.0, 400.0))
@@ -98,7 +107,6 @@ impl Look {
             .margin(8.0)
             .delay(0.35)
             .skip_delay(0.4)
-            .fade(0.12, 0.08, 0.98)
             .on_focus(true)
     }
 
@@ -117,11 +125,20 @@ impl Look {
             .border_gradient(1.0, rim, rim.alpha(rim.a * 0.25))
             .shadow(6.0, 24.0, Color::BLACK.alpha(if self.dark { 0.34 } else { 0.12 }))
     }
+
+    /// Glass for small text that can end up over the model, whatever the color of either: more
+    /// solid, so the words always read.
+    fn plate(&self, e: El, radius: f32) -> El {
+        let fill = if self.dark { Color::srgb(0x2a_2a2d).alpha(0.80) } else { Color::WHITE.alpha(0.82) };
+        self.glass(e, radius).fill(fill).shadow(2.0, 10.0, Color::BLACK.alpha(if self.dark { 0.30 } else { 0.14 }))
+    }
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let look = Look::new(s.prefs.dark(cx.system_dark()));
-    s.dark.set(look.dark);
+    let look = Look::new(s, s.prefs.dark(cx.system_dark()));
+    if s.dark.replace(look.dark) != look.dark {
+        s.draw_leaders();
+    }
     s.still.set(cx.is_reduced_motion());
     let touring = s.welcome.is_some();
     if touring {
@@ -223,11 +240,16 @@ fn identity(s: &State, look: &Look) -> El {
         (_, Some(headset)) => vitals(headset, look),
         (detail, None) => row().child(text(detail.map_or("", tr)).font(BODY).color(look.soft())),
     };
+    let plate = look
+        .plate(el().key("title-plate"), 14.0)
+        .pin(Some(-12.0), Some(-8.0), Some(-12.0), Some(-8.0))
+        .live_opacity(&s.title_plate);
     col()
         .key("identity")
-        .absolute(24.0, TITLEBAR + 4.0)
+        .absolute(TITLE_AREA[0], TITLE_AREA[1])
         .gap(3.0)
         .inert()
+        .child(plate)
         .child(text(title).key("model").font(TITLE).color(look.ink))
         .child(detail)
 }
@@ -278,18 +300,19 @@ fn label(s: &State, spot: &Spot, look: &Look) -> El {
         Action::Charge => ("USB-C", s.headset().and_then(Headset::charge).map(|b| format!("{}%", b.level)).unwrap_or_default()),
     };
     let name = tr(name);
-    const WIDTH: f32 = 92.0;
-    let leftward = spot.reach[0] < 0.0;
-    let side = |e: El| if leftward { e.items_end() } else { e };
-    let words = side(col().w(WIDTH).py(4.0))
-        .child(text(name).font(TINY).color(look.soft()))
-        .child(text(value.clone()).font(HEADING).color(look.ink));
-    let mut tag = el()
-        .key(format!("spot-{action:?}"))
-        .absolute(if leftward { -WIDTH - 5.0 } else { 5.0 }, -20.0)
-        .live_offset(&spot.at)
+    // It hangs from the end of its line, on the side away from the model's point.
+    let tag = col().key("tag");
+    let mut tag = if spot.reach[0] < 0.0 {
+        tag.pin(None, Some(-TAG / 2.0), Some(0.0), None).items_end()
+    } else {
+        tag.pin(Some(0.0), Some(-TAG / 2.0), None, None)
+    };
+    // The fade goes on the glass itself: under a faded parent it would have nothing to blur.
+    tag = look
+        .plate(tag.h(TAG).px(10.0).justify_center(), 11.0)
         .live_opacity(&spot.opacity)
-        .child(words);
+        .child(text(name).font(TINY).color(look.ink.alpha(0.72)))
+        .child(text(value.clone()).font(HEADING).color(look.ink));
     if spot.shown && action != Action::Power {
         tag = tag
             .role("button")
@@ -300,7 +323,7 @@ fn label(s: &State, spot: &Spot, look: &Look) -> El {
     } else {
         tag = tag.inert();
     }
-    tag
+    el().key(format!("spot-{action:?}")).absolute(0.0, 0.0).size(0.0, 0.0).live_offset(&spot.at).child(tag)
 }
 
 fn short_name(mode: NoiseMode) -> &'static str {
@@ -556,10 +579,24 @@ pub fn section(key: &str, title: &str, rows: Vec<El>, look: &Look) -> Option<El>
 
 pub fn setting(name: &str, control: El, look: &Look) -> El {
     let help = about(name).map(|help| {
+        let (pressed, left, blurred) = (name.to_owned(), name.to_owned(), name.to_owned());
         el().key(format!("about-{name}"))
-            .role("img")
+            .role("button")
             .label(fill("About {}", tr(name)))
             .help(help)
+            // A press hides a tooltip, but here it's a way to ask for it.
+            .help_open(look.explained.as_deref() == Some(name))
+            .on_press(move |s: &mut State| s.explain(&pressed))
+            .on_hover_change(move |s: &mut State, inside, _| {
+                if !inside {
+                    s.stop_explaining(&left);
+                }
+            })
+            .on_focus_change(move |s: &mut State, focused, _| {
+                if !focused {
+                    s.stop_explaining(&blurred);
+                }
+            })
             .focusable(true)
             .size(20.0, 24.0)
             .center()
@@ -676,9 +713,8 @@ fn sound(headset: &Headset, look: &Look) -> Vec<El> {
         rows.push(toggle(headset.dsee_name(), on, Command::Dsee, look));
     }
     if let Some(quality) = headset.quality {
-        const PRIORITY: [(u8, &str); 2] = [(1, "Sound Quality"), (0, "Stable Connection")];
         let id = u8::from(quality);
-        rows.push(picker("Prioritize", id, named(&PRIORITY, id), &PRIORITY, |id| Command::Quality(id == 1), look));
+        rows.push(picker("Prioritize", id, named(&sony::PRIORITY, id), &sony::PRIORITY, |id| Command::Quality(id == 1), look));
     }
     effects.into_iter().chain(section("quality", "Quality", rows, look)).collect()
 }

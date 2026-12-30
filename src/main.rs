@@ -12,6 +12,7 @@ mod prefs;
 mod protocol;
 mod render;
 mod scene;
+mod scripting;
 mod settings;
 mod shade;
 mod symbols;
@@ -61,6 +62,7 @@ fn main() {
         // Before the window opens, so a first launch doesn't open on the app.
         app = app.init(move || State::launch(prefs, prefs.welcome.start(bluetooth::asked)));
     }
+    scripting::start(handle.clone());
     let mut started = false;
     app.on_ready(move |_| {
         // Once per launch, not per window; and never for a snapshot.
