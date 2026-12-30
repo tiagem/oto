@@ -12,6 +12,7 @@ use crate::model::{Generation, Hit, P, Region, Side};
 use crate::prefs::Prefs;
 use crate::protocol::{Command, Headset, Noise, NoiseMode, Optimizer};
 use crate::scene::{Scene, View, Waves};
+use crate::scripting;
 use crate::shade::Shade;
 use crate::tray::MenuBar;
 
@@ -257,8 +258,9 @@ impl State {
         self.follow();
     }
 
-    /// Brings the stage and the menu bar in line with the headset.
+    /// Brings the stage, the menu bar and scripts in line with the headset.
     fn follow(&mut self) {
+        scripting::follow(&self.status);
         if let Some(menu_bar) = &mut self.menu_bar {
             let headset = match &self.status {
                 Status::Connected(headset) => Some(&**headset),
@@ -317,15 +319,9 @@ impl State {
         }
     }
 
-    /// Steps through the modes as the headset's own button does.
+    /// Steps to the next mode, as the headset's own button does.
     fn next_mode(&mut self) {
-        self.change_noise(|noise| {
-            noise.mode = match noise.mode {
-                NoiseMode::Canceling | NoiseMode::Wind => NoiseMode::Ambient,
-                NoiseMode::Ambient => NoiseMode::Off,
-                NoiseMode::Off => NoiseMode::Canceling,
-            }
-        });
+        self.change_noise(|noise| noise.mode = noise.mode.next());
     }
 
     /// Holds the help for the setting called `name` open until the pointer or the keyboard leaves it.

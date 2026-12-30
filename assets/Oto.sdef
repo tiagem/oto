@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
+<!-- The cocoa keys and the command names are matched in src/scripting.rs. Codes are part of what compiled scripts keep, so never change one. -->
+<dictionary title="Oto Terminology">
+  <suite name="Oto Suite" code="Otoo" description="Read and change your headphones' settings.">
+    <enumeration name="noise modes" code="NoMo">
+      <enumerator name="noise canceling" code="NoCa" description="Blocks as much outside sound as possible."/>
+      <enumerator name="wind reduction" code="NoWi" description="Noise canceling that doesn't rumble in the wind. Not on every model."/>
+      <enumerator name="ambient sound" code="NoAm" description="Lets in what's around you."/>
+      <enumerator name="noise control off" code="NoOf" description="Neither."/>
+    </enumeration>
+
+    <class name="application" code="capp" description="Oto, and the headphones connected to it. A setting is missing value while none are connected, or when the model doesn't have it.">
+      <cocoa class="NSApplication"/>
+      <property name="name" code="pnam" type="text" access="r" description="The name of the application."/>
+      <property name="frontmost" code="pisf" type="boolean" access="r" description="Is this the active application?">
+        <cocoa key="isActive"/>
+      </property>
+      <property name="version" code="vers" type="text" access="r" description="The version of the application."/>
+      <property name="properties" code="pALL" type="record" access="r" description="Everything at once.">
+        <cocoa key="scriptingProperties"/>
+      </property>
+
+      <property name="connected" code="oCon" type="boolean" access="r" description="Whether headphones are connected.">
+        <cocoa key="otoConnected"/>
+      </property>
+      <property name="model name" code="oMod" type="text" access="r" description="The headphones' model.">
+        <cocoa key="otoModelName"/>
+      </property>
+      <property name="firmware version" code="oFir" type="text" access="r" description="The version of the software inside the headphones.">
+        <cocoa key="otoFirmwareVersion"/>
+      </property>
+      <property name="codec" code="oCod" type="text" access="r" description="What sound travels in, such as AAC or LDAC.">
+        <cocoa key="otoCodec"/>
+      </property>
+
+      <property name="battery level" code="oBat" type="integer" access="r" description="The charge in percent. For earbuds, the lower of the two.">
+        <cocoa key="otoBatteryLevel"/>
+      </property>
+      <property name="left battery level" code="oBaL" type="integer" access="r" description="The left earbud's charge in percent.">
+        <cocoa key="otoLeftBatteryLevel"/>
+      </property>
+      <property name="right battery level" code="oBaR" type="integer" access="r" description="The right earbud's charge in percent.">
+        <cocoa key="otoRightBatteryLevel"/>
+      </property>
+      <property name="case battery level" code="oBaC" type="integer" access="r" description="The charging case's charge in percent.">
+        <cocoa key="otoCaseBatteryLevel"/>
+      </property>
+      <property name="charging" code="oCha" type="boolean" access="r" description="Whether they're charging.">
+        <cocoa key="otoCharging"/>
+      </property>
+
+      <property name="noise mode" code="oNoi" type="noise modes" access="rw" description="What the headphones do with outside sound.">
+        <cocoa key="otoNoiseMode"/>
+      </property>
+      <property name="ambient level" code="oAmb" type="integer" access="rw" description="How much ambient sound lets in, up to 19 or 20 depending on the model.">
+        <cocoa key="otoAmbientLevel"/>
+      </property>
+      <property name="focus on voice" code="oVoi" type="boolean" access="rw" description="Whether ambient sound favors voices.">
+        <cocoa key="otoFocusOnVoice"/>
+      </property>
+
+      <property name="playing" code="oPla" type="boolean" access="r" description="Whether something is playing.">
+        <cocoa key="otoPlaying"/>
+      </property>
+      <property name="sound volume" code="oVol" type="integer" access="rw" description="The headphones' volume, from 0 to 30.">
+        <cocoa key="otoSoundVolume"/>
+      </property>
+
+      <property name="equalizer preset" code="oEqP" type="text" access="rw" description="Off, Bright, Excited, Mellow, Relaxed, Vocal, Treble Boost, Bass Boost, Speech, Manual, Custom 1 or Custom 2.">
+        <cocoa key="otoEqualizerPreset"/>
+      </property>
+      <property name="equalizer bands" code="oEqB" access="rw" description="Clear Bass and five bands from -10 to 10, or ten bands from -6 to 6, from low to high.">
+        <cocoa key="otoEqualizerBands"/>
+        <type type="integer" list="yes"/>
+      </property>
+      <property name="surround" code="oSur" type="text" access="rw" description="Off, Outdoor Festival, Arena, Concert Hall or Club.">
+        <cocoa key="otoSurround"/>
+      </property>
+      <property name="sound position" code="oPos" type="text" access="rw" description="Off, Front, Front Left, Front Right, Rear, Rear Left or Rear Right.">
+        <cocoa key="otoSoundPosition"/>
+      </property>
+      <property name="DSEE" code="oDSE" type="boolean" access="rw" description="Whether to rebuild the high notes that compressed music loses.">
+        <cocoa key="otoDSEE"/>
+      </property>
+      <property name="connection priority" code="oPri" type="text" access="rw" description="Sound Quality or Stable Connection.">
+        <cocoa key="otoConnectionPriority"/>
+      </property>
+
+      <property name="speak to chat" code="oStC" type="boolean" access="rw" description="Whether music pauses when you start talking.">
+        <cocoa key="otoSpeakToChat"/>
+      </property>
+      <property name="touch panel" code="oTou" type="boolean" access="rw" description="Whether the touch panel is on.">
+        <cocoa key="otoTouchPanel"/>
+      </property>
+      <property name="pause when taken off" code="oWea" type="boolean" access="rw" description="Whether music pauses when you take them off.">
+        <cocoa key="otoPauseWhenTakenOff"/>
+      </property>
+      <property name="button action" code="oBut" type="text" access="rw" description="What the noise control button does: Noise Control, Google Assistant or Amazon Alexa; or on newer models NC, Ambient and Off, NC and Ambient, NC and Off, or Ambient and Off.">
+        <cocoa key="otoButtonAction"/>
+      </property>
+      <property name="voice guidance" code="oGui" type="boolean" access="rw" description="Whether a voice says what the headphones are doing.">
+        <cocoa key="otoVoiceGuidance"/>
+      </property>
+      <property name="automatic power off" code="oPOf" type="text" access="rw" description="After 5 Minutes, After 30 Minutes, After 1 Hour, After 3 Hours or Never; or When Taken Off or Never on models that know when they're worn.">
+        <cocoa key="otoAutomaticPowerOff"/>
+      </property>
+    </class>
+
+    <command name="connect" code="OtooConn" description="Connect paired headphones to this Mac. It doesn't wait: connected turns true once they answer.">
+      <cocoa class="OtoScriptCommand"/>
+      <direct-parameter type="text" optional="yes" description="Their Bluetooth name. If left out, the first pair on the list."/>
+    </command>
+    <command name="disconnect" code="OtooDisc" description="Disconnect the headphones from this Mac.">
+      <cocoa class="OtoScriptCommand"/>
+    </command>
+    <command name="turn off headphones" code="OtooPOff" description="Switch the headphones off. Not on every model.">
+      <cocoa class="OtoScriptCommand"/>
+    </command>
+    <command name="next noise mode" code="OtooNxNo" description="Step through noise canceling, ambient sound and off.">
+      <cocoa class="OtoScriptCommand"/>
+    </command>
+    <command name="play" code="OtooPlay" description="Play.">
+      <cocoa class="OtoScriptCommand"/>
+    </command>
+    <command name="pause" code="OtooPaus" description="Pause.">
+      <cocoa class="OtoScriptCommand"/>
+    </command>
+    <command name="next track" code="OtooNext" description="Skip to the next track.">
+      <cocoa class="OtoScriptCommand"/>
+    </command>
+    <command name="previous track" code="OtooPrev" description="Go back a track.">
+      <cocoa class="OtoScriptCommand"/>
+    </command>
+  </suite>
+</dictionary>

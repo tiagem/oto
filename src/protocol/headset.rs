@@ -25,6 +25,17 @@ pub enum NoiseMode {
     Off,
 }
 
+impl NoiseMode {
+    /// The mode the headset's own button goes to from this one.
+    pub fn next(self) -> NoiseMode {
+        match self {
+            NoiseMode::Canceling | NoiseMode::Wind => NoiseMode::Ambient,
+            NoiseMode::Ambient => NoiseMode::Off,
+            NoiseMode::Off => NoiseMode::Canceling,
+        }
+    }
+}
+
 /// How a headset writes its noise control message. Read from its replies, so that changes go
 /// back in the same shape.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,6 +147,9 @@ pub const SOUND_POSITION: [(u8, &str); 7] = [
     (0x11, "Rear Left"),
     (0x12, "Rear Right"),
 ];
+
+/// What the connection favors. The ids are the app's own.
+pub const PRIORITY: [(u8, &str); 2] = [(1, "Sound Quality"), (0, "Stable Connection")];
 
 /// Automatic power off. The ids are the same in both dialects.
 pub const POWER_OFF_TIMERS: [(u8, &str); 5] =

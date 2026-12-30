@@ -93,6 +93,26 @@ The model takes the color of your headphones, or any of six you pick in Settings
 
 **Also in the box:** DSEE, surround and sound position, LDAC or a stable connection, Speak-to-Chat, pause when taken off, the touch panel, what the NC/AMBIENT button does, the NC Optimizer, voice guidance, automatic power off, and keyboard and VoiceOver support. Names like DSEE HX come with an ⓘ that says what they do. You only see what your model has.
 
+## Automate it
+
+Launchers, Shortcuts and scripts can control Oto with AppleScript. macOS asks you before an app does so for the first time.
+
+```applescript
+tell application "Oto"
+    set noise mode to ambient sound
+    set ambient level to 12
+    get battery level
+end tell
+```
+
+From a launcher extension or a shell, everything Oto knows comes as JSON:
+
+```bash
+osascript -l JavaScript -e 'JSON.stringify(Application("Oto").properties())'
+```
+
+Script Editor shows every setting and command: choose File › Open Dictionary, then Oto. A script that names Oto also opens it, so check `application "Oto" is running` first if you don't want that. A setting your model doesn't have is `missing value`, or `null` in JSON.
+
 ## Get started
 
 On a Mac with Apple silicon, with [Homebrew](https://brew.sh):
@@ -159,6 +179,7 @@ Have a pair? [Tell us how it went](https://github.com/tiagem/oto/issues/new?temp
 | `src/app.rs`, `src/ui.rs` | State, gestures and the window |
 | `src/settings.rs`, `src/prefs.rs` | The Settings window, and what it keeps |
 | `src/shade.rs`, `src/help.rs` | The model's colors, and the help texts |
+| `src/scripting.rs`, `assets/Oto.sdef` | AppleScript, and its dictionary |
 
 </details>
 

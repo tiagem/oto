@@ -633,9 +633,8 @@ fn sound(headset: &Headset, look: &Look) -> Vec<El> {
         rows.push(toggle(headset.dsee_name(), on, Command::Dsee, look));
     }
     if let Some(quality) = headset.quality {
-        const PRIORITY: [(u8, &str); 2] = [(1, "Sound Quality"), (0, "Stable Connection")];
         let id = u8::from(quality);
-        rows.push(picker("Prioritize", id, named(&PRIORITY, id), &PRIORITY, |id| Command::Quality(id == 1), look));
+        rows.push(picker("Prioritize", id, named(&sony::PRIORITY, id), &sony::PRIORITY, |id| Command::Quality(id == 1), look));
     }
     effects.into_iter().chain(section("quality", "Quality", rows, look)).collect()
 }
