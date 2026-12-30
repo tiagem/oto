@@ -35,8 +35,11 @@ impl MenuBar {
         Some(MenuBar { tray, shown: None })
     }
 
-    pub fn show(&mut self, headset: Option<&Headset>) {
-        let title = headset.and_then(Headset::charge).map_or_else(String::new, |battery| format!("{}%", battery.level));
+    pub fn show(&mut self, headset: Option<&Headset>, percentage: bool) {
+        let title = headset
+            .filter(|_| percentage)
+            .and_then(Headset::charge)
+            .map_or_else(String::new, |battery| format!("{}%", battery.level));
         let modes = headset.map_or_else(Vec::new, |headset| {
             let now = headset.noise.map(|noise| noise.mode);
             headset.noise_modes().iter().map(|mode| (*mode, now == Some(*mode))).collect()

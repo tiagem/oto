@@ -3,10 +3,14 @@
 mod app;
 mod bluetooth;
 mod demo;
+mod help;
 mod model;
+mod prefs;
 mod protocol;
 mod render;
 mod scene;
+mod settings;
+mod shade;
 mod symbols;
 mod tray;
 mod ui;
@@ -34,31 +38,24 @@ fn main() {
         app = app.menu_item(item);
     }
     let handle = app.handle();
+    if !rune::is_headless() {
+        // Before the window opens, so it doesn't open in the wrong colors.
+        handle.set_color_scheme(prefs::Prefs::load().theme);
+    }
     let mut started = false;
     app.on_ready(move |_| {
         // Once per launch, not per window; and never for a snapshot.
         if std::mem::replace(&mut started, true) || rune::is_headless() {
             return;
         }
-        let menu_bar = tray::MenuBar::new(handle.clone());
         // A scene stands in for the headset (`--scene hero`).
         let demo = std::env::args().any(|arg| arg == "--scene");
         let app = handle.clone();
         let link = (!demo).then(|| bluetooth::start(move |event| app.update(move |s, _| s.hear(event))));
-        START.with(|start| *start.borrow_mut() = Some((link, menu_bar)));
-        handle.update(|s, _| {
-            if let Some((link, menu_bar)) = START.with(|start| start.borrow_mut().take()) {
-                s.attach(link, menu_bar);
-            }
-        });
+        let app = handle.clone();
+        handle.update(move |s, _| s.attach(app, link));
     })
     .run();
-}
-
-thread_local! {
-    /// The link and the menu bar item on their way to the state. The item can't leave the main
-    /// thread, which updates run on but don't promise to.
-    static START: std::cell::RefCell<Option<(Option<bluetooth::Link>, Option<tray::MenuBar>)>> = const { std::cell::RefCell::new(None) };
 }
 
 fn menus() -> Vec<MenuItem<State>> {
@@ -69,7 +66,12 @@ fn menus() -> Vec<MenuItem<State>> {
             Err(_) => item,
         }
     };
+    let settings = MenuItem::with_action("Settings…", settings::open);
     vec![
+        match "cmd+,".parse() {
+            Ok(shortcut) => settings.key_equivalent(shortcut),
+            Err(_) => settings,
+        },
         item("Noise", "Noise Canceling", "cmd+1", |s| s.set_mode(NoiseMode::Canceling)),
         item("Noise", "Wind Reduction", "cmd+2", |s| s.set_mode(NoiseMode::Wind)),
         item("Noise", "Ambient Sound", "cmd+3", |s| s.set_mode(NoiseMode::Ambient)),
@@ -78,6 +80,6 @@ fn menus() -> Vec<MenuItem<State>> {
         item("Model", "Fold or Unfold", "cmd+f", |s| s.act(Action::Flat)),
         item("Model", "Open or Close Left Cushion", "cmd+l", |s| s.act(Action::Cushion(Side::Left))),
         item("Model", "Open or Close Right Cushion", "cmd+r", |s| s.act(Action::Cushion(Side::Right))),
-        item("Model", "Black or Silver", "cmd+shift+c", |s| s.scene.finish.target = 1.0 - s.scene.finish.target),
+        item("Model", "Next Color", "cmd+shift+c", State::next_shade),
     ]
 }

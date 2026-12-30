@@ -1,0 +1,131 @@
+//! The Settings window.
+
+use rune::{Color, ColorScheme, Cursor, Cx, El, Key, SharedWindowSpec, Tx, WindowOptions, col, el, row, text};
+use rune_kit::SegmentedControl;
+
+use crate::app::State;
+use crate::prefs::Prefs;
+use crate::shade::Shade;
+use crate::ui::{BODY, Look, SMALL, section, setting, switch};
+
+const WIDTH: f32 = 460.0;
+
+pub fn window() -> SharedWindowSpec<State> {
+    SharedWindowSpec::new("settings", "Settings", (WIDTH, 500.0), view)
+        .options(WindowOptions::default().resizable(false))
+        .fit_content_height()
+        .on_key(|_, event, tx| {
+            let close = event.key == Key::Escape;
+            if close {
+                tx.close_window();
+            }
+            close
+        })
+        .on_close(|s, _| s.settings = None)
+        .on_open_failed(|s, _, _| s.settings = None)
+}
+
+fn view(s: &State, cx: &mut Cx<State>) -> El {
+    let look = Look::new(cx.system_dark());
+    cx.help_look(look.help());
+    let ground = if look.dark { Color::srgb(0x1e_1e20) } else { Color::srgb(0xf0_f0f2) };
+    col()
+        .key("settings")
+        .w_full()
+        .padding(20.0)
+        .gap(20.0)
+        .fill(ground)
+        .children(appearance(&s.prefs, &look))
+        .children(model(&s.prefs, &look))
+        .children(general(s, &look))
+}
+
+fn appearance(prefs: &Prefs, look: &Look) -> Option<El> {
+    const THEMES: [(ColorScheme, &str); 3] =
+        [(ColorScheme::System, "System"), (ColorScheme::Light, "Light"), (ColorScheme::Dark, "Dark")];
+    let theme = SegmentedControl::new(&THEMES.map(|theme| theme.1), THEMES.iter().position(|theme| theme.0 == prefs.theme))
+        .key("theme")
+        .label("Theme")
+        .fit()
+        .on_pick(|s: &mut State, i, _| s.prefer(|prefs| prefs.theme = THEMES[i].0))
+        .build(&look.kit);
+    section("appearance", "Appearance", vec![setting("Theme", theme, look)], look)
+}
+
+fn model(prefs: &Prefs, look: &Look) -> Option<El> {
+    let choices = std::iter::once(None).chain(Shade::ALL.map(Some));
+    let swatches = row()
+        .key("shades")
+        .role("radiogroup")
+        .label("Headphone Color")
+        .gap(8.0)
+        .children(choices.map(|shade| swatch(shade, prefs.shade == shade, look)));
+    let color = row()
+        .w_full()
+        .px(12.0)
+        .py(10.0)
+        .gap(10.0)
+        .items_center()
+        .child(
+            col()
+                .grow(1.0)
+                .gap(2.0)
+                .child(text("Color").font(BODY).color(look.ink))
+                .child(text(prefs.shade.map_or("Same as Yours", Shade::name)).font(SMALL).color(look.soft())),
+        )
+        .child(swatches);
+    let rows = vec![
+        color,
+        switch("Labels", prefs.labels, |s| s.prefer(|prefs| prefs.labels = !prefs.labels), look),
+        switch("Sound Waves", prefs.waves, |s| s.prefer(|prefs| prefs.waves = !prefs.waves), look),
+    ];
+    section("model", "3D Model", rows, look)
+}
+
+/// A color to pick. None is the headset's own, drawn half and half.
+fn swatch(shade: Option<Shade>, chosen: bool, look: &Look) -> El {
+    const SIZE: f32 = 22.0;
+    let name = shade.map_or("Same as Yours", Shade::name);
+    let dot = el().size(SIZE, SIZE).radius(SIZE / 2.0).clip_rounded(SIZE / 2.0).border(1.0, look.ink.alpha(0.28));
+    let dot = match shade {
+        Some(shade) => dot.fill(Color::srgb(shade.swatch())),
+        None => dot
+            .fill(Color::srgb(Shade::Silver.swatch()))
+            .child(el().absolute(0.0, 0.0).size(SIZE / 2.0, SIZE).fill(Color::srgb(Shade::Black.swatch()))),
+    };
+    el().key(format!("shade-{name}"))
+        .role("radio")
+        .label(name)
+        .checked(chosen)
+        .focusable(true)
+        .size(SIZE + 8.0, SIZE + 8.0)
+        .center()
+        .radius(SIZE / 2.0 + 4.0)
+        .border(2.0, if chosen { look.accent } else { Color::TRANSPARENT })
+        .cursor(Cursor::Pointer)
+        .help(name)
+        .on_press(move |s: &mut State| s.prefer(|prefs| prefs.shade = shade))
+        .child(dot)
+}
+
+fn general(s: &State, look: &Look) -> Option<El> {
+    let prefs = &s.prefs;
+    let mut rows = Vec::new();
+    if let Some(on) = s.login {
+        rows.push(switch("Open at Login", on, State::toggle_login, look));
+    }
+    rows.push(switch("Show in Menu Bar", prefs.menu_bar, |s| s.prefer(|prefs| prefs.menu_bar = !prefs.menu_bar), look));
+    if prefs.menu_bar {
+        rows.push(switch("Battery Percentage", prefs.percentage, |s| s.prefer(|prefs| prefs.percentage = !prefs.percentage), look));
+    }
+    section("general", "General", rows, look)
+}
+
+/// Opens Settings, or brings it forward.
+pub fn open(s: &mut State, tx: &mut Tx) {
+    match &s.settings {
+        Some(window) => window.open(),
+        None => s.settings = Some(tx.open_shared_window(window())),
+    }
+    s.check_login();
+}

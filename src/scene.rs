@@ -2,6 +2,7 @@
 //! Everything here glides toward a target on springs; [`Scene::step`] advances them.
 
 use crate::model::{self, Hit, Matrix, P, Pose, Region, Side, multiply};
+use crate::shade::Shade;
 
 /// Where the camera looks when nothing in particular is in focus.
 /// Below the middle of the model, which lifts it clear of the dock.
@@ -92,8 +93,8 @@ pub struct Scene {
     /// How far the pressed button is in.
     press: Glide,
     pressed: Option<Region>,
-    /// 0 black, 1 silver.
-    pub finish: Glide,
+    /// The plastic's color in linear light, and how light it is.
+    plastic: [Glide; 4],
     /// 1 while connected: disconnected headphones go dim.
     pub presence: Glide,
     /// Ripple on the touch plate: where, and how long ago.
@@ -121,7 +122,7 @@ impl Default for Scene {
             lit: None,
             press: Glide::new(0.0, 0.16, 0.7),
             pressed: None,
-            finish: Glide::new(0.0, 0.8, 1.0),
+            plastic: Shade::default().plastic().map(|v| Glide::new(v, 0.8, 1.0)),
             presence: Glide::new(1.0, 0.9, 1.0),
             ripple: None,
             waves: Waves::None,
@@ -140,8 +141,9 @@ const RIPPLE_SECONDS: f32 = 0.9;
 
 impl Scene {
     fn glides(&mut self) -> impl Iterator<Item = &mut Glide> {
-        [&mut self.yaw, &mut self.pitch, &mut self.distance, &mut self.glow, &mut self.press, &mut self.finish, &mut self.presence]
+        [&mut self.yaw, &mut self.pitch, &mut self.distance, &mut self.glow, &mut self.press, &mut self.presence]
             .into_iter()
+            .chain(&mut self.plastic)
             .chain(&mut self.focus)
             .chain(&mut self.swivel)
             .chain(&mut self.door)
@@ -165,8 +167,9 @@ impl Scene {
     }
 
     pub fn animating(&self) -> bool {
-        [self.yaw, self.pitch, self.distance, self.glow, self.press, self.finish, self.presence]
+        [self.yaw, self.pitch, self.distance, self.glow, self.press, self.presence]
             .iter()
+            .chain(&self.plastic)
             .chain(&self.focus)
             .chain(&self.swivel)
             .chain(&self.door)
@@ -249,6 +252,10 @@ impl Scene {
         if button.is_some() {
             self.pressed = button;
         }
+    }
+
+    pub fn paint(&mut self, shade: Shade) {
+        self.plastic.iter_mut().zip(shade.plastic()).for_each(|(glide, value)| glide.target = value);
     }
 
     /// Starts a ripple on the touch plate at cup coordinates `at`.
@@ -350,10 +357,11 @@ impl Scene {
             up: wide(up, 0.0),
             forward: wide(forward, 0.0),
             highlight: [region, side, self.glow.value, self.presence.value],
-            press: [self.pressed.map_or(-1.0, |r| r as u32 as f32), self.press.value, self.finish.value, f32::from(u8::from(dark))],
+            press: [self.pressed.map_or(-1.0, |r| r as u32 as f32), self.press.value, 0.0, f32::from(u8::from(dark))],
             waves: [mode, self.wave_time, strength, level],
             ripple: [ru, rv, age / RIPPLE_SECONDS, 0.0],
             accent: [accent[0], accent[1], accent[2], 1.0],
+            plastic: self.plastic.map(|glide| glide.value),
         }
     }
 }
@@ -377,6 +385,7 @@ pub struct Uniforms {
     pub waves: [f32; 4],
     pub ripple: [f32; 4],
     pub accent: [f32; 4],
+    pub plastic: [f32; 4],
 }
 
 #[cfg(test)]
