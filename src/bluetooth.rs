@@ -14,7 +14,8 @@ use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send, sel};
 use objc2_core_bluetooth::{CBCentralManager, CBManager, CBManagerAuthorization};
 use objc2_foundation::{NSArray, NSString};
 use objc2_io_bluetooth::{
-    IOBluetoothDevice, IOBluetoothRFCOMMChannel, IOBluetoothRFCOMMChannelDelegate, IOBluetoothSDPUUID, IOBluetoothUserNotification,
+    IOBluetoothDevice, IOBluetoothHostController, IOBluetoothRFCOMMChannel, IOBluetoothRFCOMMChannelDelegate, IOBluetoothSDPUUID,
+    IOBluetoothUserNotification,
 };
 
 use crate::protocol::{Command, Dialect, Headset, Session};
@@ -35,6 +36,8 @@ const ANSWERED: Duration = Duration::from_millis(200);
 /// Nothing changes until the app has macOS ask, so there's nothing to check on.
 const UNASKED: Duration = Duration::from_secs(3600);
 const ALLOWED_AFTER_ALL: Duration = Duration::from_secs(1);
+/// How often to check whether the Mac's Bluetooth is on again.
+const ON_AGAIN: Duration = Duration::from_secs(1);
 const SDP_PATIENCE: Duration = Duration::from_secs(8);
 
 /// A paired headset that isn't connected.
@@ -50,6 +53,8 @@ pub enum Event {
     Unasked,
     /// macOS doesn't let the app use Bluetooth.
     Denied,
+    /// The Mac's Bluetooth is turned off.
+    Off,
     /// Nothing is connected; these could be.
     Waiting(Vec<Paired>),
     Connecting(String),
@@ -174,6 +179,11 @@ impl Worker {
                 Some(Err(Unopened::Refused)) if refusals < REFUSALS => {
                     refusals += 1;
                     self.wait(TRY_AGAIN * 2u32.pow(refusals - 1))
+                }
+                _ if turned_off(power(), connected.is_some()) => {
+                    self.say(Event::Off);
+                    refusals = 0;
+                    self.wait(ON_AGAIN)
                 }
                 _ => {
                     let paired = devices.iter().map(|device| Paired { name: name_of(device), address: address_of(device) });
@@ -348,6 +358,20 @@ fn service(device: &IOBluetoothDevice) -> Option<(Dialect, u8)> {
     })
 }
 
+/// What the Mac says of its Bluetooth: 1 for on and 0 for off. None if it doesn't say.
+fn power() -> Option<i32> {
+    let controller = unsafe { IOBluetoothHostController::defaultController() }?;
+    // Not the crate's method: it takes this for unsigned, which debug builds stop at.
+    // SAFETY: the method has no arguments and returns an `int`.
+    Some(unsafe { msg_send![&*controller, powerState] })
+}
+
+/// Whether the Mac's Bluetooth is turned off. A connected headset proves it isn't, whatever the Mac
+/// says, so a wrong answer can't keep Oto from it.
+fn turned_off(power: Option<i32>, connected: bool) -> bool {
+    power == Some(0) && !connected
+}
+
 /// Paired devices that are, or look like, Sony headphones.
 fn headsets() -> Vec<Retained<IOBluetoothDevice>> {
     let Some(paired) = (unsafe { IOBluetoothDevice::pairedDevices() }) else { return Vec::new() };
@@ -421,6 +445,16 @@ impl Delegate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bluetooth_is_off_only_if_nothing_says_otherwise() {
+        assert!(turned_off(Some(0), false));
+        assert!(!turned_off(Some(0), true), "something is connected over it");
+        // On, not started up yet, and a Mac that doesn't say.
+        for power in [Some(1), Some(0xff), None] {
+            assert!(!turned_off(power, false) && !turned_off(power, true), "{power:?}");
+        }
+    }
 
     #[test]
     fn knows_sony_headphones_by_name() {

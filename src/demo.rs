@@ -90,6 +90,14 @@ fn welcome(s: &mut State, step: Step, event: Event) {
     settle(s);
 }
 
+/// What the link says when connecting doesn't work.
+fn fail(s: &mut State) {
+    let waiting = Event::Waiting(vec![pair()]);
+    for event in [waiting.clone(), Event::Connecting(pair().name), Event::Failed(pair().name), waiting] {
+        s.hear(event);
+    }
+}
+
 fn pair() -> Paired {
     Paired { name: "WH-1000XM3".into(), address: "00-00-00-00-00-00".into() }
 }
@@ -143,6 +151,14 @@ pub const SCENES: &[Scene] = &[
         s.hear(Event::Waiting(vec![pair()]));
         settle(s);
     }),
+    ("failed", |s| {
+        fail(s);
+        settle(s);
+    }),
+    ("off", |s| {
+        s.hear(Event::Off);
+        settle(s);
+    }),
     ("denied", |s| {
         s.hear(Event::Denied);
         settle(s);
@@ -157,11 +173,12 @@ pub const SCENES: &[Scene] = &[
         welcome(s, Step::Bluetooth, Event::Unasked);
         s.ask();
     }),
+    ("welcome-off", |s| welcome(s, Step::Bluetooth, Event::Off)),
     ("welcome-denied", |s| welcome(s, Step::Bluetooth, Event::Denied)),
     ("welcome-connect", |s| welcome(s, Step::Connect, Event::Waiting(vec![pair()]))),
     ("welcome-failed", |s| {
         welcome(s, Step::Connect, Event::Waiting(vec![pair()]));
-        s.hear(Event::Failed(pair().name));
+        fail(s);
     }),
     ("welcome-pair", |s| welcome(s, Step::Connect, Event::Waiting(vec![]))),
     ("welcome-connecting", |s| welcome(s, Step::Connect, Event::Connecting(pair().name))),
