@@ -4,8 +4,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use rune::compose::{Compositor, DeviceKey, Frame};
+use rune::compose::{CacheTrim, Compositor, DeviceKey, Frame};
 use rune_gpu as gpu;
+use rune_objc::{Retained, metal};
 
 use crate::app::State;
 use crate::model::{Generation, mesh};
@@ -272,25 +273,13 @@ impl Engine {
 impl Target {
     fn new(device: &gpu::Device, size: [u32; 2], sampler: &gpu::Sampler) -> Target {
         use gpu::TextureUsages as T;
-        let texture = |label, format, sample_count, usage| {
-            device
-                .create_texture(&gpu::TextureDescriptor {
-                    label: Some(label),
-                    size: gpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
-                    mip_level_count: 1,
-                    sample_count,
-                    dimension: gpu::TextureDimension::D2,
-                    format,
-                    usage,
-                    view_formats: &[],
-                })
-                .create_view(&Default::default())
-        };
-        let resolved = texture("stage", COLOR, 1, T::RENDER_ATTACHMENT | T::TEXTURE_BINDING);
+        let resolved = device
+            .create_texture(&texture("stage", size, COLOR, 1, T::RENDER_ATTACHMENT | T::TEXTURE_BINDING))
+            .create_view(&Default::default());
         Target {
             size,
-            color: texture("stage samples", COLOR, SAMPLES, T::RENDER_ATTACHMENT),
-            depth: texture("stage depth", DEPTH, SAMPLES, T::RENDER_ATTACHMENT),
+            color: samples(device, size, COLOR),
+            depth: samples(device, size, DEPTH),
             image: device.create_bind_group(&gpu::BindGroupDescriptor {
                 label: Some("stage"),
                 layout: &image_layout(device),
@@ -302,6 +291,58 @@ impl Target {
             resolved,
             shown: None,
         }
+    }
+}
+
+fn texture(
+    label: &'static str,
+    [width, height]: [u32; 2],
+    format: gpu::TextureFormat,
+    sample_count: u32,
+    usage: gpu::TextureUsages,
+) -> gpu::TextureDescriptor<'static> {
+    gpu::TextureDescriptor {
+        label: Some(label),
+        size: gpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count,
+        dimension: gpu::TextureDimension::D2,
+        format,
+        usage,
+        view_formats: &[],
+    }
+}
+
+/// The samples a frame resolves and forgets. Apple's GPUs can keep them on the chip for as long as
+/// that takes, which saves 32 bytes of memory a pixel.
+fn samples(device: &gpu::Device, size: [u32; 2], format: gpu::TextureFormat) -> gpu::TextureView {
+    let description = texture("stage samples", size, format, SAMPLES, gpu::TextureUsages::RENDER_ATTACHMENT);
+    let texture = on_chip(device, size, format)
+        .map(|raw| device.texture_from_metal(raw, &description, Arc::new(())))
+        .unwrap_or_else(|| device.create_texture(&description));
+    texture.create_view(&Default::default())
+}
+
+/// A multisampled attachment without memory behind it. None on GPUs that can't.
+fn on_chip(device: &gpu::Device, size: [u32; 2], format: gpu::TextureFormat) -> Option<Retained<metal::MTLTexture>> {
+    let device = device.raw_metal_device();
+    if !device.supports_family(metal::MTLGPUFamily::Apple1) {
+        return None;
+    }
+    let description = metal::MTLTextureDescriptor::new();
+    description.set_texture_type(metal::MTLTextureType::Type2DMultisample);
+    description.set_pixel_format(match format {
+        DEPTH => metal::MTLPixelFormat::Depth32Float,
+        _ => metal::MTLPixelFormat::RGBA8Unorm,
+    });
+    description.set_usage(metal::MTLTextureUsage::RenderTarget);
+    description.set_storage_mode(metal::MTLStorageMode::Memoryless);
+    // SAFETY: the stage's size is at least 1 and within every GPU's limits, which all take 4 samples.
+    unsafe {
+        description.set_width(size[0] as usize);
+        description.set_height(size[1] as usize);
+        description.set_sample_count(SAMPLES as usize);
+        device.new_texture_with_descriptor(&description)
     }
 }
 
@@ -403,6 +444,15 @@ impl Compositor<State> for Stage {
         self.engine = None;
         self.key = None;
         self.built = Arc::default();
+    }
+
+    /// The window keeps what it shows, so the stage and the model can go until something moves.
+    /// Both are back within the frame that needs them.
+    fn trim_caches(&mut self, trim: CacheTrim) -> bool {
+        let Some(engine) = self.engine.as_mut().filter(|_| trim != CacheTrim::Active) else { return false };
+        let had = engine.target.is_some() || engine.geometry.is_some();
+        (engine.target, engine.geometry) = (None, None);
+        had
     }
 
     fn animating(&self) -> bool {

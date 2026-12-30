@@ -4,9 +4,9 @@
 //! This runs in `build.rs`, so the app starts with finished geometry.
 
 mod sdf;
-pub use sdf::Generation;
+pub use sdf::{Generation, Region};
 
-use sdf::{P, Part, Region, Sdf};
+use sdf::{P, Part, Sdf};
 
 pub const PARTS: [Part; 5] = [Part::Cup, Part::Cushion, Part::Left, Part::Right, Part::Band];
 
@@ -142,7 +142,9 @@ fn surface_net(field: &Sdf, min: P, max: P, cell: f32) -> (Vec<P>, Vec<u32>) {
                     if quad.contains(&u32::MAX) {
                         continue;
                     }
-                    triangles.extend([quad[0], quad[1], quad[2], quad[0], quad[2], quad[3]]);
+                    // Counterclockwise from outside, whichever way the edge leaves the surface.
+                    let [a, b, c, d] = if values[i] < 0.0 { quad } else { [quad[3], quad[2], quad[1], quad[0]] };
+                    triangles.extend([a, b, c, a, c, d]);
                 }
             }
         }
