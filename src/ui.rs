@@ -557,7 +557,11 @@ fn sound(headset: &Headset, look: &Look) -> Vec<El> {
                         .font(BODY)
                         .color(look.soft()),
                 )
-                .child(push_button("stable", "Use Stable Connection", look).on_press(|s: &mut State| s.send(Command::Quality(false)))),
+                .child(
+                    push_button("stable", "Use Stable Connection", look)
+                        .self_start()
+                        .on_press(|s: &mut State| s.send(Command::Quality(false))),
+                ),
         ];
     }
     let effects = section("equalizer", "Equalizer", rows, look);
@@ -759,7 +763,6 @@ fn push_button(key: &str, label: &str, look: &Look) -> El {
         .role("button")
         .label(label.to_owned())
         .focusable(true)
-        .self_start()
         .h(26.0)
         .px(12.0)
         .center()
