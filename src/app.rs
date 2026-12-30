@@ -17,10 +17,15 @@ use crate::scene::{Scene, View, Waves};
 use crate::scripting;
 use crate::shade::Shade;
 use crate::tray::MenuBar;
+use crate::welcome::{self, Progress, Step, WORDS, Welcome};
 
 pub enum Status {
     /// Finding out what's there.
     Starting,
+    /// macOS hasn't asked about Bluetooth, and doesn't until [`State::ask`].
+    Unasked,
+    /// macOS is asking.
+    Asking,
     Denied,
     /// No headset is connected. The last one that failed to connect, if any.
     Waiting {
@@ -42,6 +47,8 @@ pub enum Action {
     Touch,
     Flat,
     Charge,
+    /// Nothing: it only names the button, while the welcome says to hold it.
+    Power,
 }
 
 /// A label tied to a point on the model.
@@ -66,6 +73,7 @@ impl Spot {
         let (a, b) = generation.outline();
         match self.action {
             Action::Noise => [(a + 0.07) * self.normal[0], (b + 0.07) * self.normal[1], 0.72],
+            Action::Power => [(a + 0.07) * self.normal[0], (b + 0.07) * self.normal[1], 0.72],
             Action::Charge => [-0.174 * a, -0.985 * b, 0.62],
             Action::Cushion(_) => [-0.43 * a, 0.57 * b, -2.45],
             Action::Touch => [-0.9, -1.0, 2.4],
@@ -97,6 +105,16 @@ pub struct State {
     pub settings: Option<WindowHandle>,
     /// Whether Oto opens at login. None until it's known, or when it can't.
     pub login: Option<bool>,
+    /// The first launch's tour, while it's on.
+    pub welcome: Option<Welcome>,
+    /// How much of the light behind the model is in, as in [`Scene::mood`].
+    pub backdrop: Live<f32>,
+    /// Whether the Mac is set to reduce motion, as the view last saw it.
+    pub still: Cell<bool>,
+    /// When it last went from the welcome to the app, or back.
+    pub passage: f64,
+    /// Whether the change under way has to be there at once, for reduced motion.
+    pub abrupt: bool,
     /// The color the headset last said it is.
     own: Shade,
     /// None in snapshots and tests, which leave the Mac alone.
@@ -113,7 +131,7 @@ pub struct State {
     pub toast: Option<(String, f64)>,
     /// The setting whose help was pressed open.
     pub explained: Option<String>,
-    clock: f64,
+    pub clock: f64,
     /// The stage's size and the appearance, as the view last laid them out.
     pub stage: Cell<[f32; 2]>,
     pub dark: Cell<bool>,
@@ -122,6 +140,8 @@ pub struct State {
 
 /// The outline angle of the noise button, as in `model/sdf.rs`.
 const NOISE_BUTTON: f32 = 226.0;
+/// And the power button's.
+const POWER_BUTTON: f32 = 204.0;
 
 impl Default for State {
     fn default() -> State {
@@ -135,24 +155,30 @@ impl Default for State {
             opacity: Live::new(0.0),
             shown: false,
         };
-        let (sin, cos) = NOISE_BUTTON.to_radians().sin_cos();
+        let rim = |angle: f32| [angle.to_radians().cos(), angle.to_radians().sin(), 0.0];
         State {
             scene: Scene::default(),
             status: Status::Starting,
             prefs: Prefs::default(),
             settings: None,
             login: None,
+            welcome: None,
+            backdrop: Live::new(0.0),
+            still: Cell::new(false),
+            passage: f64::NEG_INFINITY,
+            abrupt: false,
             own: Shade::default(),
             app: None,
             link: None,
             menu_bar: None,
             spots: vec![
-                spot(Action::Noise, Side::Left, [cos, sin, 0.0], [-46.0, 40.0]),
+                spot(Action::Noise, Side::Left, rim(NOISE_BUTTON), [-46.0, 40.0]),
                 spot(Action::Touch, Side::Right, [0.0, 0.0, 1.0], [74.0, 30.0]),
                 spot(Action::Cushion(Side::Left), Side::Left, [0.0, 0.0, -1.0], [44.0, -58.0]),
                 spot(Action::Cushion(Side::Right), Side::Right, [0.0, 0.0, -1.0], [-44.0, -58.0]),
                 spot(Action::Flat, Side::Right, [0.0, 0.0, 1.0], [50.0, -34.0]),
                 spot(Action::Charge, Side::Right, [0.0, -1.0, 0.0], [54.0, 40.0]),
+                spot(Action::Power, Side::Left, rim(POWER_BUTTON), [70.0, 36.0]),
             ],
             leaders: LiveShape::new(Shape::new()),
             title_plate: Live::new(0.0),
@@ -168,12 +194,57 @@ impl Default for State {
 }
 
 impl State {
+    /// The state a launch opens on, with the welcome if there's one to show.
+    pub fn launch(prefs: Prefs, welcome: Option<Step>) -> State {
+        let mut state = State { prefs, ..State::default() };
+        state.scene.paint(state.shade());
+        if let Some(step) = welcome {
+            state.welcome_from(step);
+            state.scene.dawn();
+        }
+        state
+    }
+
     /// Connects the app to the world, once its window is up.
     pub fn attach(&mut self, app: AppHandle<State>, link: Option<Link>) {
         self.app = Some(app);
         self.link = link;
         self.prefs = Prefs::load();
         self.adopt();
+        self.keep_progress(self.welcome.as_ref().map_or(Progress::Done, |welcome| Progress::At(welcome.step)));
+    }
+
+    /// Remembers how far the welcome got. Seeing it again doesn't change that it was seen, and a
+    /// scene isn't a launch.
+    pub fn keep_progress(&mut self, progress: Progress) {
+        if self.prefs.welcome != Progress::Done && self.prefs.welcome != progress {
+            self.prefs.welcome = progress;
+            if self.link.is_some() {
+                self.prefs.save();
+            }
+        }
+    }
+
+    /// Brings the window back if it was closed.
+    pub fn show_window(&self) {
+        if let Some(app) = &self.app {
+            app.open();
+        }
+    }
+
+    /// Has macOS ask about Bluetooth.
+    pub fn ask(&mut self) {
+        if matches!(self.status, Status::Unasked) {
+            self.status = Status::Asking;
+            self.request(Request::Ask);
+        }
+    }
+
+    /// Closes the cushions and faces the front.
+    pub fn front(&mut self) {
+        if self.exploring() {
+            self.scene.set_open(None);
+        }
     }
 
     /// Changes a preference, and keeps it.
@@ -247,6 +318,7 @@ impl State {
     /// Takes in what the link has to say.
     pub fn hear(&mut self, event: Event) {
         self.status = match event {
+            Event::Unasked => Status::Unasked,
             Event::Denied => Status::Denied,
             Event::Waiting(paired) => Status::Waiting { paired, failed: None },
             Event::Connecting(name) => Status::Connecting(name),
@@ -266,11 +338,12 @@ impl State {
                 Status::Connected(headset)
             }
         };
+        self.guide();
         self.follow();
     }
 
     /// Brings the stage, the menu bar and scripts in line with the headset.
-    fn follow(&mut self) {
+    pub fn follow(&mut self) {
         scripting::follow(&self.status);
         if let Some(menu_bar) = &mut self.menu_bar {
             let headset = match &self.status {
@@ -291,6 +364,7 @@ impl State {
                 NoiseMode::Ambient => Waves::Through(f32::from(noise.level) / f32::from(max.max(1))),
             },
         };
+        let waves = self.light().unwrap_or(waves);
         self.scene.set_waves(waves);
         if let (Some(now), Some(before)) = (mode, self.noise_seen)
             && now != before
@@ -349,6 +423,9 @@ impl State {
     }
 
     pub fn act(&mut self, action: Action) {
+        if !self.exploring() {
+            return;
+        }
         match action {
             Action::Noise => {
                 self.scene.look(View::Buttons);
@@ -372,6 +449,7 @@ impl State {
                     self.say(fill("{}% Charged", battery.level));
                 }
             }
+            Action::Power => {}
         }
     }
 
@@ -380,10 +458,16 @@ impl State {
     /// Whether pressing a piece of the model does something. Only those light up.
     fn responds(&self, region: Region, side: Side) -> bool {
         use Region::*;
+        if !self.exploring() {
+            return false;
+        }
         match region {
             Cushion | Fabric | Driver | Yoke => true,
             UsbPort | UsbRing => self.headset().is_some_and(|headset| headset.charge().is_some()),
-            Plate => side == Side::Right && self.headset().is_some_and(|headset| headset.volume.is_some()),
+            // In the welcome it turns with the rest, or a drag to look around would change the volume.
+            Plate => {
+                self.welcome.is_none() && side == Side::Right && self.headset().is_some_and(|headset| headset.volume.is_some())
+            }
             NoiseButton => self.headset().is_some_and(|headset| headset.noise.is_some()),
             PowerButton => self.headset().is_some(),
             Shell | Lip | JackRing | Jack | Crown | Pad | Arm | Spring => false,
@@ -394,6 +478,10 @@ impl State {
         if event.pressing {
             return;
         }
+        if !self.exploring() {
+            // What's lit is what the welcome points at.
+            return tx.live_only();
+        }
         let hit = self.scene.pick([event.x, event.y], [event.w, event.h]);
         let over = hit.map(|hit| (hit.region, hit.side)).filter(|(region, side)| self.responds(*region, *side));
         if over == self.scene.hover {
@@ -403,8 +491,13 @@ impl State {
         }
     }
 
+    /// Whether the pointer has hold of the model.
+    pub fn handling(&self) -> bool {
+        !matches!(self.gesture, Gesture::None)
+    }
+
     pub fn leave(&mut self) {
-        if !matches!(self.gesture, Gesture::Touch { .. }) {
+        if !matches!(self.gesture, Gesture::Touch { .. }) && self.exploring() {
             self.scene.point_at(None);
         }
     }
@@ -422,6 +515,10 @@ impl State {
     }
 
     fn press(&mut self, at: [f32; 2], size: [f32; 2], clicks: u32) {
+        if !self.exploring() {
+            self.gesture = Gesture::Orbit { last: at, hit: None };
+            return;
+        }
         if clicks == 2 && self.scene.hover.is_none() {
             self.scene.set_open(None);
         }
@@ -513,10 +610,19 @@ impl State {
     /// Runs at the start of every frame. True when the view has something new to show.
     pub fn tick(&mut self, now: f64, tx: &mut Tx) -> bool {
         // After a rest the clock jumps; the stage picks up where it was.
-        let passed = (now - self.clock) as f32;
-        self.clock = now;
-        self.scene.step(if passed > 0.1 { 1.0 / 60.0 } else { passed });
+        let before = std::mem::replace(&mut self.clock, now);
+        let passed = (now - before) as f32;
+        let passed = if passed > 0.1 { 1.0 / 60.0 } else { passed };
+        let lit = self.scene.mood.value > 0.0;
+        self.make_room();
+        if self.welcome.is_some() && self.still.get() {
+            self.scene.step_still(passed);
+        } else {
+            self.scene.step(passed);
+        }
+        self.backdrop.set(welcome::backdrop_opacity(&self.scene));
         let mut changed = self.place_labels(1.0 - (-14.0 * passed.clamp(0.008, 0.1)).exp());
+        changed |= self.notice(tx) | self.go_through(before, tx) || lit != (self.scene.mood.value > 0.0);
         if let Some((_, until)) = &self.toast {
             if now >= *until {
                 self.toast = None;
@@ -533,6 +639,8 @@ impl State {
     /// `fade` is how much of the way each goes toward showing or hiding, from 0 to 1.
     pub fn place_labels(&mut self, fade: f32) -> bool {
         let size = self.stage.get();
+        // The welcome's words are on the left.
+        let left = if self.welcome.is_some() { WORDS } else { 0.0 };
         let mut changed = false;
         let offered: Vec<bool> = self.spots.iter().map(|spot| self.offers(spot.action)).collect();
         for (spot, offered) in self.spots.iter_mut().zip(offered) {
@@ -547,7 +655,7 @@ impl State {
                     _ if spot.reach[0] < 0.0 => (130.0, 10.0),
                     _ => (10.0, 100.0),
                 };
-                label[0] > near && label[0] < size[0] - far && label[1] > 60.0 && label[1] < size[1] - 110.0
+                label[0] > left + near && label[0] < size[0] - far && label[1] > 60.0 && label[1] < size[1] - 110.0
             };
             // All there or gone, never left faint. The gap keeps it from flickering at the edge.
             let facing = facing > if spot.shown { 0.30 } else { 0.36 };
@@ -596,11 +704,12 @@ impl State {
 
     /// Whether a label has anything to do right now.
     fn offers(&self, action: Action) -> bool {
-        if !self.prefs.labels {
+        if !self.arrived() || action != Action::Power && !(self.prefs.labels && self.exploring()) {
             return false;
         }
         let headset = self.headset();
         match action {
+            Action::Power => self.holding(),
             Action::Noise => headset.is_some_and(|headset| headset.noise.is_some()),
             Action::Touch => headset.is_some_and(|headset| headset.touch.is_some()),
             Action::Charge => headset.is_some_and(|headset| headset.charge().is_some()),
@@ -696,6 +805,23 @@ mod tests {
         assert_eq!(s.toast.as_ref().map(|t| t.0.as_str()), Some("Next Track"));
         click(&mut s, at);
         assert_eq!(s.headset().and_then(|h| h.playing), Some(false));
+    }
+
+    #[test]
+    fn in_the_welcome_the_touch_panel_turns_with_the_model() {
+        let mut s = state("welcome-explore");
+        s.scene.look(View::Right);
+        s.scene.settle();
+        let (at, size) = (on_stage(&s, Side::Right, [0.0, -0.3, 2.36]), s.stage.get());
+        let (before, yaw) = (s.headset().cloned(), s.scene.yaw.target);
+        click(&mut s, at);
+        for by in [[0.0, -60.0], [70.0, 5.0]] {
+            s.press(at, size, 1);
+            s.pull([at[0] + by[0], at[1] + by[1]], by);
+            s.release(by, false, at, &mut Tx::default());
+        }
+        assert_eq!(s.headset().cloned(), before, "no volume, no track and no pause");
+        assert!(s.scene.yaw.target > yaw);
     }
 
     #[test]

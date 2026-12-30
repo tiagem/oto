@@ -5,6 +5,7 @@ use rune::ColorScheme;
 
 use crate::language::Language;
 use crate::shade::Shade;
+use crate::welcome::Progress;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Prefs {
@@ -20,6 +21,7 @@ pub struct Prefs {
     pub menu_bar: bool,
     /// The battery level, next to the menu bar icon.
     pub percentage: bool,
+    pub welcome: Progress,
 }
 
 impl Default for Prefs {
@@ -32,6 +34,7 @@ impl Default for Prefs {
             waves: true,
             menu_bar: true,
             percentage: true,
+            welcome: Progress::New,
         }
     }
 }
@@ -76,10 +79,16 @@ impl Prefs {
             waves: on("waves", start.waves),
             menu_bar: on("menuBar", start.menu_bar),
             percentage: on("percentage", start.percentage),
+            welcome: match value("welcome") {
+                Some(id) => Progress::ALL.iter().find(|progress| progress.1 == id).map_or(start.welcome, |progress| progress.0),
+                // Something was changed in Settings before there was a welcome.
+                None if value("theme").is_some() => Progress::Done,
+                None => start.welcome,
+            },
         }
     }
 
-    fn entries(&self) -> [(&'static str, &'static str); 7] {
+    fn entries(&self) -> [(&'static str, &'static str); 8] {
         let on = |value: bool| if value { "on" } else { "off" };
         [
             ("theme", THEMES.iter().find(|theme| theme.0 == self.theme).map_or("system", |theme| theme.1)),
@@ -89,6 +98,7 @@ impl Prefs {
             ("waves", on(self.waves)),
             ("menuBar", on(self.menu_bar)),
             ("percentage", on(self.percentage)),
+            ("welcome", Progress::ALL.iter().find(|progress| progress.0 == self.welcome).map_or("new", |progress| progress.1)),
         ]
     }
 }
@@ -102,6 +112,7 @@ mod tests {
         let mut all: Vec<Prefs> = Shade::ALL.map(|shade| Prefs { shade: Some(shade), ..Prefs::default() }).into();
         all.extend(THEMES.map(|(theme, _)| Prefs { theme, labels: false, waves: false, ..Prefs::default() }));
         all.extend(Language::ALL.map(|language| Prefs { language: Some(language), ..Prefs::default() }));
+        all.extend(Progress::ALL.map(|(welcome, _)| Prefs { welcome, ..Prefs::default() }));
         all.push(Prefs { menu_bar: false, percentage: false, ..Prefs::default() });
         for prefs in all {
             let saved = prefs.entries();
@@ -118,9 +129,15 @@ mod tests {
     }
 
     #[test]
+    fn those_who_already_use_oto_are_not_welcomed() {
+        let before = Prefs::read(|key| (key == "theme").then(|| "dark".to_owned()));
+        assert_eq!(before.welcome, Progress::Done);
+    }
+
+    #[test]
     fn a_first_launch_or_nonsense_gives_the_defaults() {
         assert_eq!(Prefs::read(|_| None), Prefs::default());
-        let odd = Prefs::read(|key| ["theme", "language", "color"].contains(&key).then(|| "plaid".to_owned()));
+        let odd = Prefs::read(|key| ["theme", "language", "color", "welcome"].contains(&key).then(|| "plaid".to_owned()));
         assert_eq!(odd, Prefs::default());
     }
 }

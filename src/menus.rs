@@ -29,11 +29,12 @@ pub fn items() -> Vec<MenuItem<State>> {
         item("Noise", "Wind Reduction", "cmd+2", |s| s.set_mode(NoiseMode::Wind)),
         item("Noise", "Ambient Sound", "cmd+3", |s| s.set_mode(NoiseMode::Ambient)),
         item("Noise", "Noise Control Off", "cmd+4", |s| s.set_mode(NoiseMode::Off)),
-        item("Model", "Front", "cmd+0", |s| s.scene.set_open(None)),
+        item("Model", "Front", "cmd+0", State::front),
         item("Model", "Fold or Unfold", "cmd+f", |s| s.act(Action::Flat)),
         item("Model", "Open or Close Left Cushion", "cmd+l", |s| s.act(Action::Cushion(Side::Left))),
         item("Model", "Open or Close Right Cushion", "cmd+r", |s| s.act(Action::Cushion(Side::Right))),
         item("Model", "Next Color", "cmd+shift+c", State::next_shade),
+        item("Help", "Welcome to Oto", "", State::welcome_again),
     ]
 }
 

@@ -156,6 +156,13 @@ mod tests {
         }
         menus::items();
         tray::menu(&[]);
+        for text in [
+            "Looking for your headphones…",
+            "That's all there is to it",
+            "Every label on the model works the same way: press it, or press the part it points at.",
+        ] {
+            tr(text);
+        }
         // Only shown for a moment, or in a menu that opens.
         for text in ["Other", "Pause", "Play", "Next Track", "Previous Track", "Touch Panel Off", "Touch Panel On"] {
             tr(text);
@@ -163,7 +170,9 @@ mod tests {
         for text in ["Volume {}", "{}% Charged", "Turn Off {}", "Case {}%", "Connecting to {}…", "Try {} Again"] {
             assert!(tr(text).contains("{}"), "{text}");
         }
-        for text in ["{} didn't answer. Are they on?", "Disconnect from This Mac", "Connecting…", "Looking…", "L", "R"] {
+        for text in
+            ["{} didn't answer. Are they on?", "Disconnect from This Mac", "Connecting…", "Looking…", "L", "R", "Help", "done"]
+        {
             tr(text);
         }
     }

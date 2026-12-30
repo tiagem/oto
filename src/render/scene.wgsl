@@ -11,7 +11,7 @@ struct Scene {
     forward: vec4<f32>,
     // Region, side, amount; w: presence.
     highlight: vec4<f32>,
-    // Region, amount; w: dark appearance.
+    // Region, amount, colored light; w: dark appearance.
     press: vec4<f32>,
     // Mode, time, strength, level.
     waves: vec4<f32>,
@@ -158,12 +158,21 @@ const STRIP: vec3<f32> = vec3<f32>(0.90, 0.28, 0.335);
 const RIM_LEFT: vec3<f32> = vec3<f32>(-0.80, 0.26, -0.54);
 const RIM_RIGHT: vec3<f32> = vec3<f32>(0.62, 0.42, -0.66);
 
+// The same light as on the icon: copper from the left and blue from the right.
+const COPPER_LIGHT: vec3<f32> = vec3<f32>(1.0, 0.30, 0.07);
+const BLUE_LIGHT: vec3<f32> = vec3<f32>(0.12, 0.22, 1.0);
+
+// A light from behind, white or colored.
+fn rim(white: vec3<f32>, colored: vec3<f32>) -> vec3<f32> {
+    return mix(white, colored, scene.press.z);
+}
+
 fn reflected(r: vec3<f32>, rough: f32) -> vec3<f32> {
     var c = mix(vec3<f32>(0.055, 0.058, 0.065), vec3<f32>(0.34, 0.36, 0.40), smoothstep(-0.5, 1.0, r.y));
     c += vec3<f32>(1.0, 0.985, 0.96) * 7.4 * soft_box(r, KEY, vec2<f32>(0.62, 0.40), rough);
     c += vec3<f32>(0.90, 0.95, 1.0) * 6.2 * soft_box(r, STRIP, vec2<f32>(0.20, 1.10), rough);
-    c += vec3<f32>(0.86, 0.93, 1.0) * 8.0 * soft_box(r, RIM_LEFT, vec2<f32>(0.26, 1.0), rough);
-    c += vec3<f32>(1.0, 0.95, 0.88) * 6.0 * soft_box(r, RIM_RIGHT, vec2<f32>(0.34, 0.8), rough);
+    c += rim(vec3<f32>(0.86, 0.93, 1.0) * 8.0, COPPER_LIGHT * 15.0) * soft_box(r, RIM_LEFT, vec2<f32>(0.26, 1.0), rough);
+    c += rim(vec3<f32>(1.0, 0.95, 0.88) * 6.0, BLUE_LIGHT * 15.0) * soft_box(r, RIM_RIGHT, vec2<f32>(0.34, 0.8), rough);
     return c;
 }
 
@@ -171,8 +180,8 @@ fn diffused(n: vec3<f32>) -> vec3<f32> {
     var c = mix(vec3<f32>(0.16, 0.165, 0.18), vec3<f32>(0.62, 0.64, 0.68), n.y * 0.5 + 0.5);
     c += vec3<f32>(1.0, 0.98, 0.95) * 1.75 * max(dot(n, KEY), 0.0);
     c += vec3<f32>(0.90, 0.95, 1.0) * 0.75 * max(dot(n, STRIP), 0.0);
-    c += vec3<f32>(0.86, 0.93, 1.0) * 0.55 * max(dot(n, RIM_LEFT), 0.0);
-    c += vec3<f32>(1.0, 0.95, 0.88) * 0.45 * max(dot(n, RIM_RIGHT), 0.0);
+    c += rim(vec3<f32>(0.86, 0.93, 1.0) * 0.55, COPPER_LIGHT * 1.1) * max(dot(n, RIM_LEFT), 0.0);
+    c += rim(vec3<f32>(1.0, 0.95, 0.88) * 0.45, BLUE_LIGHT * 1.1) * max(dot(n, RIM_RIGHT), 0.0);
     return c;
 }
 
@@ -323,7 +332,8 @@ fn fs(v: Varying) -> @location(0) vec4<f32> {
     // Leather and plastic grain. It fades out before it would shimmer.
     if grain > 0.0 {
         let p = v.local * scale;
-        let fade = grain * (1.0 - smoothstep(0.35, 1.1, length(fwidth(p))));
+        // The colored lights graze the surface, where the same grain would look coarse.
+        let fade = grain * (1.0 - 0.75 * scene.press.z) * (1.0 - smoothstep(0.35, 1.1, length(fwidth(p))));
         if fade > 0.0 {
             let e = 0.35;
             let h = noise(p);
