@@ -24,6 +24,12 @@ pub const WINDOW: (f32, f32) = (1080.0, 720.0);
 pub const STAGE_SIZE: [f32; 2] = [WINDOW.0 - PANEL - MARGIN, WINDOW.1];
 const MARGIN: f32 = 10.0;
 
+/// The height of a label on the stage.
+const TAG: f32 = 38.0;
+
+/// Where the title and the line under it are on the stage: left, top, width and height.
+pub const TITLE_AREA: [f32; 4] = [24.0, TITLEBAR + 4.0, 152.0, 48.0];
+
 /// The Settings button's side.
 const GEAR: f32 = 30.0;
 
@@ -114,11 +120,20 @@ impl Look {
             .border_gradient(1.0, rim, rim.alpha(rim.a * 0.25))
             .shadow(6.0, 24.0, Color::BLACK.alpha(if self.dark { 0.34 } else { 0.12 }))
     }
+
+    /// Glass for small text that can end up over the model, whatever the color of either: more
+    /// solid, so the words always read.
+    fn plate(&self, e: El, radius: f32) -> El {
+        let fill = if self.dark { Color::srgb(0x2a_2a2d).alpha(0.80) } else { Color::WHITE.alpha(0.82) };
+        self.glass(e, radius).fill(fill).shadow(2.0, 10.0, Color::BLACK.alpha(if self.dark { 0.30 } else { 0.14 }))
+    }
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let look = Look::new(s, s.prefs.dark(cx.system_dark()));
-    s.dark.set(look.dark);
+    if s.dark.replace(look.dark) != look.dark {
+        s.draw_leaders();
+    }
     cx.help_look(look.help());
     if let Some(size) = cx.layout_size("stage") {
         s.stage.set(size);
@@ -205,11 +220,16 @@ fn identity(s: &State, look: &Look) -> El {
         (_, Some(headset)) => vitals(headset, look),
         (detail, None) => row().child(text(detail.unwrap_or_default()).font(BODY).color(look.soft())),
     };
+    let plate = look
+        .plate(el().key("title-plate"), 14.0)
+        .pin(Some(-12.0), Some(-8.0), Some(-12.0), Some(-8.0))
+        .live_opacity(&s.title_plate);
     col()
         .key("identity")
-        .absolute(24.0, TITLEBAR + 4.0)
+        .absolute(TITLE_AREA[0], TITLE_AREA[1])
         .gap(3.0)
         .inert()
+        .child(plate)
         .child(text(title).key("model").font(TITLE).color(look.ink))
         .child(detail)
 }
@@ -256,18 +276,19 @@ fn label(s: &State, spot: &Spot, look: &Look) -> El {
         Action::Flat => ("Cups", if s.scene.flat { "Unfold" } else { "Fold Flat" }.into()),
         Action::Charge => ("USB-C", s.headset().and_then(Headset::charge).map(|b| format!("{}%", b.level)).unwrap_or_default()),
     };
-    const WIDTH: f32 = 92.0;
-    let leftward = spot.reach[0] < 0.0;
-    let side = |e: El| if leftward { e.items_end() } else { e };
-    let words = side(col().w(WIDTH).py(4.0))
-        .child(text(name).font(TINY).color(look.soft()))
-        .child(text(value.clone()).font(HEADING).color(look.ink));
-    let mut tag = el()
-        .key(format!("spot-{action:?}"))
-        .absolute(if leftward { -WIDTH - 5.0 } else { 5.0 }, -20.0)
-        .live_offset(&spot.at)
+    // It hangs from the end of its line, on the side away from the model's point.
+    let tag = col().key("tag");
+    let mut tag = if spot.reach[0] < 0.0 {
+        tag.pin(None, Some(-TAG / 2.0), Some(0.0), None).items_end()
+    } else {
+        tag.pin(Some(0.0), Some(-TAG / 2.0), None, None)
+    };
+    // The fade goes on the glass itself: under a faded parent it would have nothing to blur.
+    tag = look
+        .plate(tag.h(TAG).px(10.0).justify_center(), 11.0)
         .live_opacity(&spot.opacity)
-        .child(words);
+        .child(text(name).font(TINY).color(look.ink.alpha(0.72)))
+        .child(text(value.clone()).font(HEADING).color(look.ink));
     if spot.shown {
         tag = tag
             .role("button")
@@ -278,7 +299,7 @@ fn label(s: &State, spot: &Spot, look: &Look) -> El {
     } else {
         tag = tag.inert();
     }
-    tag
+    el().key(format!("spot-{action:?}")).absolute(0.0, 0.0).size(0.0, 0.0).live_offset(&spot.at).child(tag)
 }
 
 fn short_name(mode: NoiseMode) -> &'static str {

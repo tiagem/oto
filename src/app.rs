@@ -48,12 +48,13 @@ pub struct Spot {
     normal: P,
     /// From the point to the label, in points. Left of it when negative.
     pub reach: [f32; 2],
+    /// Where the point shows on the stage, and where the label does.
+    point_at: [f32; 2],
     pub at: Live<[f32; 2]>,
+    /// How far it has faded in.
     pub opacity: Live<f32>,
-    /// Whether it faces the camera, and can be pressed.
+    /// Whether it's there to be pressed.
     pub shown: bool,
-    /// How far it has faded in, whatever its angle.
-    sight: f32,
 }
 
 impl Spot {
@@ -102,6 +103,8 @@ pub struct State {
     pub spots: Vec<Spot>,
     /// The lines from the labels to the model.
     pub leaders: LiveShape,
+    /// How far the glass under the title is in. It's there only while the model is behind it.
+    pub title_plate: Live<f32>,
     gesture: Gesture,
     /// A short message over the stage, and when it goes.
     pub toast: Option<(String, f64)>,
@@ -124,10 +127,10 @@ impl Default for State {
             side,
             normal,
             reach,
+            point_at: [0.0; 2],
             at: Live::new([0.0; 2]),
             opacity: Live::new(0.0),
             shown: false,
-            sight: 0.0,
         };
         let (sin, cos) = NOISE_BUTTON.to_radians().sin_cos();
         State {
@@ -149,6 +152,7 @@ impl Default for State {
                 spot(Action::Charge, Side::Right, [0.0, -1.0, 0.0], [54.0, 40.0]),
             ],
             leaders: LiveShape::new(Shape::new()),
+            title_plate: Live::new(0.0),
             gesture: Gesture::None,
             toast: None,
             explained: None,
@@ -526,8 +530,6 @@ impl State {
     /// `fade` is how much of the way each goes toward showing or hiding, from 0 to 1.
     pub fn place_labels(&mut self, fade: f32) -> bool {
         let size = self.stage.get();
-        let ink = if self.dark.get() { rune::Color::WHITE } else { rune::Color::BLACK };
-        let mut lines = Shape::new();
         let mut changed = false;
         let offered: Vec<bool> = self.spots.iter().map(|spot| self.offers(spot.action)).collect();
         for (spot, offered) in self.spots.iter_mut().zip(offered) {
@@ -536,29 +538,52 @@ impl State {
             let label = [at[0] + spot.reach[0], at[1] + spot.reach[1]];
             let inside = {
                 // Whole on the stage, and clear of the title and the dock.
-                let (near, far) = if spot.reach[0] < 0.0 { (100.0, 10.0) } else { (10.0, 100.0) };
+                let (near, far) = if spot.reach[0] < 0.0 { (130.0, 10.0) } else { (10.0, 100.0) };
                 label[0] > near && label[0] < size[0] - far && label[1] > 60.0 && label[1] < size[1] - 110.0
             };
-            let facing = ((facing - 0.28) / 0.22).clamp(0.0, 1.0);
-            let shows = offered && inside && facing > 0.0 && self.scene.sees(spot.side, point, at, size);
+            // All there or gone, never left faint. The gap keeps it from flickering at the edge.
+            let facing = facing > if spot.shown { 0.30 } else { 0.36 };
+            let shows = offered && inside && facing && self.scene.sees(spot.side, point, at, size);
             // It fades rather than blinks as something passes in front.
-            spot.sight += (f32::from(u8::from(shows)) - spot.sight) * fade;
-            if (spot.sight - spot.sight.round()).abs() < 0.02 {
-                spot.sight = spot.sight.round();
-            }
-            let opacity = spot.sight * facing;
+            let opacity = toward(spot.opacity.get(), shows, fade);
+            spot.point_at = at;
             spot.at.set(label);
             spot.opacity.set(opacity);
             changed |= spot.shown != (opacity > 0.5);
             spot.shown = opacity > 0.5;
+        }
+        self.draw_leaders();
+        let [x, y, w, h] = crate::ui::TITLE_AREA;
+        let covered = (0..12).any(|i| {
+            let (column, line) = ((i % 4) as f32 / 3.0, (i / 4) as f32 / 2.0);
+            self.scene.pick([x + w * column, y + h * line], size).is_some()
+        });
+        self.title_plate.set(toward(self.title_plate.get(), covered, fade));
+        changed
+    }
+
+    /// Draws the lines from the labels to the model, in the colors of the appearance.
+    pub fn draw_leaders(&self) {
+        let (ink, halo) =
+            if self.dark.get() { (rune::Color::WHITE, rune::Color::BLACK) } else { (rune::Color::BLACK, rune::Color::WHITE) };
+        let mut lines = Shape::new();
+        for spot in &self.spots {
+            let (opacity, at, label) = (spot.opacity.get(), spot.point_at, spot.at.get());
             if opacity > 0.0 {
-                let ink = ink.alpha(0.55 * opacity);
                 let elbow = [label[0] - 12.0 * spot.reach[0].signum(), label[1]];
-                lines = lines.stroke(vec![at, elbow, label], 1.0, ink).line(at, [at[0] + 0.01, at[1]], 5.0, LineCap::Round, ink);
+                // The model can be as dark or as light as the ink: the halo sets them apart.
+                for (color, grow) in [(halo.alpha(0.55 * opacity), 2.0), (ink.alpha(0.85 * opacity), 0.0)] {
+                    lines = lines.stroke(vec![at, elbow, label], 1.0 + grow, color).line(
+                        at,
+                        [at[0] + 0.01, at[1]],
+                        5.0 + grow,
+                        LineCap::Round,
+                        color,
+                    );
+                }
             }
         }
         self.leaders.set(lines);
-        changed
     }
 
     /// Whether a label has anything to do right now.
@@ -579,6 +604,12 @@ impl State {
     pub fn optimizing(&self) -> bool {
         self.headset().and_then(|headset| headset.optimizer).is_some_and(|state| state != Optimizer::Idle)
     }
+}
+
+/// Moves an opacity `fade` of the way toward shown or hidden, and lands it when it's close.
+fn toward(opacity: f32, shown: bool, fade: f32) -> f32 {
+    let next = opacity + (f32::from(u8::from(shown)) - opacity) * fade;
+    if (next - next.round()).abs() < 0.02 { next.round() } else { next }
 }
 
 pub fn mode_name(mode: NoiseMode) -> &'static str {
@@ -715,6 +746,26 @@ mod tests {
         let s = state("buttons");
         let shown: Vec<Action> = s.spots.iter().filter(|spot| spot.shown).map(|spot| spot.action).collect();
         assert!(shown.contains(&Action::Noise), "{shown:?}");
+    }
+
+    #[test]
+    fn the_title_gets_glass_only_over_the_model() {
+        assert_eq!(state("hero").title_plate.get(), 0.0);
+        assert_eq!(state("buttons").title_plate.get(), 1.0);
+    }
+
+    #[test]
+    fn labels_are_never_left_faint() {
+        let mut s = state("hero");
+        for step in 0..120 {
+            s.scene.yaw.target = step as f32 * std::f32::consts::TAU / 120.0;
+            s.scene.settle();
+            s.place_labels(1.0);
+            for spot in &s.spots {
+                let opacity = spot.opacity.get();
+                assert!(opacity == 0.0 || opacity == 1.0, "{:?} at step {step}: {opacity}", spot.action);
+            }
+        }
     }
 
     #[test]
