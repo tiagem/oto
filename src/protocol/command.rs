@@ -189,6 +189,12 @@ impl Command {
         }
     }
 
+    /// What to ask after a change the headset may turn down without a word, so the app shows what
+    /// it really did.
+    pub fn check(&self) -> Option<Message> {
+        matches!(self, Command::Position(_)).then(|| table1([0x46, 0x02]))
+    }
+
     /// The question the headset asks back before some changes, which the user already answered
     /// by making this one.
     pub fn confirms(&self) -> Option<u8> {

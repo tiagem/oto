@@ -93,9 +93,41 @@ The model takes the color of your headphones, or any of six you pick in Settings
 
 **Also in the box:** DSEE, surround and sound position, LDAC or a stable connection, Speak-to-Chat, pause when taken off, the touch panel, what the NC/AMBIENT button does, the NC Optimizer, voice guidance, automatic power off, and keyboard and VoiceOver support. Names like DSEE HX come with an ⓘ that says what they do. You only see what your model has.
 
+## Automate it
+
+Launchers, Shortcuts and scripts can control Oto with AppleScript. macOS asks you before an app does so for the first time.
+
+```applescript
+tell application "Oto"
+    set noise mode to ambient sound
+    set ambient level to 12
+    get battery level
+end tell
+```
+
+From a launcher extension or a shell, everything Oto knows comes as JSON:
+
+```bash
+osascript -l JavaScript -e 'JSON.stringify(Application("Oto").properties())'
+```
+
+Script Editor shows every setting and command: choose File › Open Dictionary, then Oto. A script that names Oto also opens it, so check `application "Oto" is running` first if you don't want that. A setting your model doesn't have is `missing value`, or `null` in JSON.
+
 ## Get started
 
-You need Xcode's command line tools and Rust. With [Homebrew](https://brew.sh):
+On a Mac with Apple silicon, with [Homebrew](https://brew.sh):
+
+```bash
+brew install --cask tiagem/tap/oto
+```
+
+Or download the latest zip from the [releases](https://github.com/tiagem/oto/releases/latest) and move Oto to your Applications folder.
+
+Oto isn't notarized by Apple, so macOS blocks it the first time. Open it once, then press **Open Anyway** in System Settings › Privacy & Security. Pair your headphones in System Settings › Bluetooth, and allow Oto to use Bluetooth when macOS asks.
+
+### Build it yourself
+
+You need Xcode's command line tools and Rust:
 
 ```bash
 brew install rustup
@@ -107,7 +139,7 @@ cd oto
 open dist/Oto.app
 ```
 
-The first build downloads [Rune](https://github.com/anomalyco/rune) with its history, so give it a few minutes. Pair your headphones in System Settings › Bluetooth, and allow Oto to use Bluetooth when macOS asks.
+The first build downloads [Rune](https://github.com/anomalyco/rune) with its history, so give it a few minutes.
 
 No headphones around? Look at it with sample data:
 
@@ -148,6 +180,7 @@ Have a pair? [Tell us how it went](https://github.com/tiagem/oto/issues/new?temp
 | `src/settings.rs`, `src/prefs.rs` | The Settings window, and what it keeps |
 | `src/shade.rs`, `src/help.rs` | The model's colors, and the help texts |
 | `src/language.rs`, `src/portuguese.rs` | The interface's language, and the Portuguese texts |
+| `src/scripting.rs`, `assets/Oto.sdef` | AppleScript, and its dictionary |
 
 </details>
 

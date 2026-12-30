@@ -36,6 +36,7 @@ cargo run -- --snap out.png --scene ambient --scale 2
 2. Add a test with bytes captured from a headset, or say where the layout comes from.
 3. Keep the value in `Headset` as an `Option`. It stays `None` until the headset reports it, and the interface only shows what's there.
 4. If its name doesn't say what it does, explain it in `src/help.rs`. The ⓘ shows up by itself.
+5. Let scripts reach it: add a property to `assets/Oto.sdef` and to the table in `src/scripting.rs`. A test checks that they match.
 
 ### Changing or translating text
 
@@ -67,5 +68,9 @@ The pictures are renders of the 3D model. To change them, edit `scripts/icon.py`
 - A screenshot or a clip if it shows.
 - Say which headphones you tried it with, or that you didn't.
 - CI runs the formatter, the linter and the tests.
+
+## Releases
+
+Set the version in `Cargo.toml`, merge it, then tag that commit: `git tag v0.1.0 && git push origin v0.1.0`. The release workflow builds the app, publishes the zip and updates the cask in [homebrew-tap](https://github.com/tiagem/homebrew-tap).
 
 Write code, comments and interface text in US English, with the interface translated into European Portuguese too. By contributing you agree to license your work under the [MIT license](LICENSE).
