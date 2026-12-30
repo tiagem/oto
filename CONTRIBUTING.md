@@ -35,6 +35,7 @@ cargo run -- --snap out.png --scene ambient --scale 2
 1. Add the messages for each protocol to `src/protocol/command.rs`: the question, the change and the reply.
 2. Add a test with bytes captured from a headset, or say where the layout comes from.
 3. Keep the value in `Headset` as an `Option`. It stays `None` until the headset reports it, and the interface only shows what's there.
+4. If its name doesn't say what it does, explain it in `src/help.rs`. The ⓘ shows up by itself.
 
 ### Changing the 3D model
 

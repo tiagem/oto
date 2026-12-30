@@ -1,18 +1,21 @@
 //! The Settings window.
 
-use rune::{Color, ColorScheme, Cursor, Cx, El, Key, SharedWindowSpec, Tx, WindowOptions, col, el, row, text};
+use rune::{Color, ColorScheme, Cursor, Cx, El, Key, SharedWindowSpec, Titlebar, Tx, WindowOptions, col, el, row, text};
 use rune_kit::SegmentedControl;
 
 use crate::app::State;
 use crate::prefs::Prefs;
 use crate::shade::Shade;
-use crate::ui::{BODY, Look, SMALL, section, setting, switch};
+use crate::ui::{BODY, HEADING, Look, SMALL, section, setting, switch};
 
 const WIDTH: f32 = 460.0;
+/// The title and the window's buttons sit in the middle of this strip.
+const TITLEBAR: f32 = 44.0;
 
 pub fn window() -> SharedWindowSpec<State> {
     SharedWindowSpec::new("settings", "Settings", (WIDTH, 500.0), view)
         .options(WindowOptions::default().resizable(false))
+        .titlebar(Titlebar::new(TITLEBAR))
         .fit_content_height()
         .on_key(|_, event, tx| {
             let close = event.key == Key::Escape;
@@ -26,18 +29,21 @@ pub fn window() -> SharedWindowSpec<State> {
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let look = Look::new(cx.system_dark());
+    let look = Look::new(s.prefs.dark(cx.system_dark()));
     cx.help_look(look.help());
     let ground = if look.dark { Color::srgb(0x1e_1e20) } else { Color::srgb(0xf0_f0f2) };
-    col()
-        .key("settings")
+    let title =
+        row().key("title").w_full().h(TITLEBAR).center().window_drag().child(text("Settings").font(HEADING).color(look.ink));
+    let groups = col()
+        .key("groups")
         .w_full()
         .padding(20.0)
+        .pt(8.0)
         .gap(20.0)
-        .fill(ground)
         .children(appearance(&s.prefs, &look))
         .children(model(&s.prefs, &look))
-        .children(general(s, &look))
+        .children(general(s, &look));
+    col().key("settings").w_full().fill(ground).child(title).child(groups)
 }
 
 fn appearance(prefs: &Prefs, look: &Look) -> Option<El> {

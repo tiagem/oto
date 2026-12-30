@@ -34,6 +34,15 @@ impl Prefs {
         Prefs::read(|key| defaults.stringForKey(&NSString::from_str(key)).map(|value| value.to_string()))
     }
 
+    /// Whether to draw dark, given what the Mac is set to.
+    pub fn dark(&self, system: bool) -> bool {
+        match self.theme {
+            ColorScheme::Light => false,
+            ColorScheme::Dark => true,
+            ColorScheme::System => system,
+        }
+    }
+
     pub fn save(&self) {
         let defaults = NSUserDefaults::standardUserDefaults();
         for (key, value) in self.entries() {
@@ -85,6 +94,13 @@ mod tests {
             let back = Prefs::read(|key| saved.iter().find(|entry| entry.0 == key).map(|entry| entry.1.to_owned()));
             assert_eq!(back, prefs);
         }
+    }
+
+    #[test]
+    fn a_picked_theme_wins_over_the_macs() {
+        let dark = |theme, system| Prefs { theme, ..Prefs::default() }.dark(system);
+        assert!(dark(ColorScheme::Dark, false) && !dark(ColorScheme::Light, true));
+        assert!(dark(ColorScheme::System, true) && !dark(ColorScheme::System, false));
     }
 
     #[test]

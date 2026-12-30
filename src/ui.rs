@@ -28,7 +28,7 @@ const MARGIN: f32 = 10.0;
 const GEAR: f32 = 30.0;
 
 const TITLE: TextStyle = TextStyle::new(22.0, 700.0);
-const HEADING: TextStyle = TextStyle::new(13.0, 600.0);
+pub const HEADING: TextStyle = TextStyle::new(13.0, 600.0);
 pub const BODY: TextStyle = TextStyle::new(13.0, 400.0);
 pub const SMALL: TextStyle = TextStyle::new(11.0, 500.0);
 const TINY: TextStyle = TextStyle::new(10.0, 500.0);
@@ -115,7 +115,7 @@ impl Look {
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let look = Look::new(cx.system_dark());
+    let look = Look::new(s.prefs.dark(cx.system_dark()));
     s.dark.set(look.dark);
     cx.help_look(look.help());
     if let Some(size) = cx.layout_size("stage") {
