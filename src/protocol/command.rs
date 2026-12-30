@@ -54,13 +54,14 @@ pub const HANDSHAKE: [[u8; 2]; 3] = [[0x00, 0x00], [0x02, 0x00], [0x06, 0x00]];
 /// doesn't have and never answers it.
 pub fn questions(dialect: Dialect) -> Vec<Message> {
     let mut all: Vec<Message> = HANDSHAKE.into_iter().map(table1).collect();
-    all.extend([table1([0x04, 0x01]), table1([0x04, 0x02]), table1([0x04, 0x03])]);
-    all.extend(battery_questions(dialect));
+    // What shows on the model and next to it goes first: its name, color, battery and noise mode.
+    all.extend([table1([0x04, 0x01]), table1([0x04, 0x03])]);
+    all.push(battery_questions(dialect).swap_remove(0));
     match dialect {
         V1 => all.extend([
-            table1([0x18, 0x00]),
             table1([0x60, 0x02]),
             table1([0x66, 0x02]),
+            table1([0x18, 0x00]),
             table1([0xe6, 0x01]),
             table1([0xe6, 0x02]),
             table1([0x56, 0x01]),
@@ -76,11 +77,11 @@ pub fn questions(dialect: Dialect) -> Vec<Message> {
             table2([0x46, 0x01, 0x01]),
         ]),
         V2 => all.extend([
-            table1([0x12, 0x02]),
             // Either of these: the XM6 has its own.
             table1([0x66, 0x17]),
             table1([0x66, 0x19]),
             table1([0x66, 0x30]),
+            table1([0x12, 0x02]),
             table1([0xe6, 0x01]),
             table1([0xe6, 0x02]),
             table1([0x56, 0x00]),
@@ -94,6 +95,8 @@ pub fn questions(dialect: Dialect) -> Vec<Message> {
             table2([0x46, 0x01]),
         ]),
     }
+    all.extend(battery_questions(dialect).into_iter().skip(1));
+    all.push(table1([0x04, 0x02]));
     all
 }
 
