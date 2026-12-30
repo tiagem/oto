@@ -152,16 +152,6 @@ impl Worker {
         let mut wanted: Option<String> = None;
         let mut refusals = 0;
         loop {
-            if off() {
-                self.say(Event::Off);
-                refusals = 0;
-                match self.wait(ON_AGAIN) {
-                    Next::Look | Next::Ask => {}
-                    Next::Connect(address) => wanted = Some(address),
-                    Next::Quit => return,
-                }
-                continue;
-            }
             let devices = headsets();
             if let Some(address) = wanted.take()
                 && let Some(device) = devices.iter().find(|device| address_of(device) == address)
@@ -189,6 +179,11 @@ impl Worker {
                 Some(Err(Unopened::Refused)) if refusals < REFUSALS => {
                     refusals += 1;
                     self.wait(TRY_AGAIN * 2u32.pow(refusals - 1))
+                }
+                _ if turned_off(power(), connected.is_some()) => {
+                    self.say(Event::Off);
+                    refusals = 0;
+                    self.wait(ON_AGAIN)
                 }
                 _ => {
                     let paired = devices.iter().map(|device| Paired { name: name_of(device), address: address_of(device) });
@@ -363,15 +358,18 @@ fn service(device: &IOBluetoothDevice) -> Option<(Dialect, u8)> {
     })
 }
 
-/// Whether the Mac's Bluetooth is turned off. A Mac that doesn't say counts as on.
-fn off() -> bool {
-    let controller = unsafe { IOBluetoothHostController::defaultController() };
-    controller.is_some_and(|controller| {
-        // Not the crate's method: it takes this for unsigned, which debug builds stop at.
-        // SAFETY: the method has no arguments and returns an `int`.
-        let power: i32 = unsafe { msg_send![&*controller, powerState] };
-        power == 0
-    })
+/// What the Mac says of its Bluetooth: 1 for on and 0 for off. None if it doesn't say.
+fn power() -> Option<i32> {
+    let controller = unsafe { IOBluetoothHostController::defaultController() }?;
+    // Not the crate's method: it takes this for unsigned, which debug builds stop at.
+    // SAFETY: the method has no arguments and returns an `int`.
+    Some(unsafe { msg_send![&*controller, powerState] })
+}
+
+/// Whether the Mac's Bluetooth is turned off. A connected headset proves it isn't, whatever the Mac
+/// says, so a wrong answer can't keep Oto from it.
+fn turned_off(power: Option<i32>, connected: bool) -> bool {
+    power == Some(0) && !connected
 }
 
 /// Paired devices that are, or look like, Sony headphones.
@@ -447,6 +445,16 @@ impl Delegate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bluetooth_is_off_only_if_nothing_says_otherwise() {
+        assert!(turned_off(Some(0), false));
+        assert!(!turned_off(Some(0), true), "something is connected over it");
+        // On, not started up yet, and a Mac that doesn't say.
+        for power in [Some(1), Some(0xff), None] {
+            assert!(!turned_off(power, false) && !turned_off(power, true), "{power:?}");
+        }
+    }
 
     #[test]
     fn knows_sony_headphones_by_name() {
