@@ -56,4 +56,8 @@ The pictures are renders of the 3D model. To change them, edit `scripts/icon.py`
 - Say which headphones you tried it with, or that you didn't.
 - CI runs the formatter, the linter and the tests.
 
+## Releases
+
+Set the version in `Cargo.toml`, merge it, then tag that commit: `git tag v0.1.0 && git push origin v0.1.0`. The release workflow builds the app, publishes the zip and updates the cask in [homebrew-tap](https://github.com/tiagem/homebrew-tap).
+
 Write code, comments and interface text in US English. By contributing you agree to license your work under the [MIT license](LICENSE).
