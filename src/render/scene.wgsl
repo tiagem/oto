@@ -20,6 +20,8 @@ struct Scene {
     accent: vec4<f32>,
     // The plastic; w: how light it is, from 0 to 1.
     plastic: vec4<f32>,
+    // XM generation, outline radii in cm and driver scale.
+    design: vec4<f32>,
 }
 @group(0) @binding(0) var<uniform> scene: Scene;
 
@@ -61,7 +63,7 @@ fn vs(
     var local = position;
     if f32(region) == scene.press.x {
         // Into the housing, against the outline's normal.
-        let out = normalize(vec3<f32>(position.x / 14.06, position.y / 20.7, 0.0));
+        let out = normalize(vec3<f32>(position.xy / (scene.design.yz * scene.design.yz), 0.0));
         local -= out * scene.press.y * 0.075;
     }
     let world = m * vec4<f32>(local, 1.0);
@@ -183,29 +185,62 @@ fn tone(c: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fs(v: Varying) -> @location(0) vec4<f32> {
     let light = scene.plastic.w;
+    let xm = scene.design.x;
+    let modern = xm >= 5.0;
+    let radii = scene.design.yz;
+    let w = v.local.z;
     // Reading left to right from outside the cup, and from inside it.
     let uv = vec2<f32>(-v.local.x * v.side, v.local.y);
     let inside = vec2<f32>(-uv.x, uv.y);
     var n = normalize(v.normal);
 
     // Soft-touch plastic unless the region says otherwise.
-    var base = scene.plastic.rgb;
-    var rough = 0.47;
+    var base = scene.plastic.rgb * mix(1.0, 0.79, light);
+    var rough = select(0.54, 0.63, modern);
     var metal = 0.0;
     var grain = 0.010;
     var scale = 95.0;
     let copper = mix(vec3<f32>(0.86, 0.46, 0.255), vec3<f32>(0.50, 0.22, 0.10), light);
 
     switch v.region {
-        case PLATE: { rough = 0.43; base *= 0.92; }
-        case YOKE, ARM: { rough = 0.45; base *= 0.96; }
+        case PLATE: { rough = select(0.51, 0.57, modern); base *= 0.91; }
+        case YOKE, ARM: {
+            rough = select(0.51, 0.57, modern);
+            base *= 0.94;
+            if xm == 6.0 && v.region == YOKE {
+                // Steel knuckle and circular axle on each side of the folding joint.
+                let center = 2.42 - 0.56 * smoothstep(3.07, 6.42, uv.y);
+                let joint = vec2<f32>(w - center, uv.y - 5.42);
+                let seam = cover(abs(joint.y - joint.x * 0.58) - 0.054);
+                let pin = cover(length(joint) - 0.21) * step(0.42, abs(uv.x));
+                base *= 1.0 - 0.59 * seam;
+                base = mix(base, mix(vec3<f32>(0.10), vec3<f32>(0.36), light), pin);
+                metal = max(pin, seam) * 0.80;
+                rough = mix(rough, 0.34, metal);
+            }
+        }
         case CUSHION, PAD: {
-            base *= mix(0.62, 0.77, light);
-            rough = 0.50; grain = 0.075; scale = 17.0;
+            base *= mix(0.63, 0.84, light);
+            rough = 0.56; grain = 0.067; scale = 16.0;
+            if v.region == CUSHION {
+                // The cover gathers at the welt. Vary the spacing around the oval.
+                let radial = v.local.xy / radii;
+                let angle = atan2(radial.y, radial.x);
+                let fold = angle * 83.0 + noise(vec3<f32>(radial * 19.0, w * 1.5)) * 4.0;
+                let gather = smoothstep(-1.9, -0.75, w) * smoothstep(0.69, 0.89, length(radial));
+                let along = vec3<f32>(-radial.y, radial.x, 0.0);
+                let m = scene.parts[select(2u, 3u, v.side < 0.0)];
+                n = normalize(n + (m * vec4<f32>(along, 0.0)).xyz * sin(fold) * 0.048 * gather);
+                base *= 1.0 - 0.42 * cover(abs(w + 1.04) - 0.015) * smoothstep(0.72, 0.9, length(radial));
+            }
         }
         case CROWN: {
             base *= mix(0.76, 0.85, light);
-            rough = 0.49; grain = 0.040; scale = 26.0;
+            rough = 0.55; grain = 0.048; scale = 20.0;
+            // Piping runs along both edges of the padded arch.
+            let arch = oval(v.local.xy, vec2<f32>(select(7.4, 8.42, modern), 7.6));
+            let seam = cover(abs(arch + select(0.04, 0.17, modern)) - 0.018);
+            base *= 1.0 - 0.48 * seam;
         }
         case LIP: { base *= mix(0.55, 0.27, light); rough = 0.55; }
         case JACK, USB_PORT: { base = vec3<f32>(0.004); rough = 0.7; }
@@ -214,10 +249,17 @@ fn fs(v: Varying) -> @location(0) vec4<f32> {
             base *= mix(0.55, 0.27, light) * (0.55 + 0.9 * weave);
             rough = 0.92; grain = 0.0;
             let letter = cover(ear_letter(inside / 1.5, v.side) * 1.5) * step(v.local.z, -0.98);
-            base = mix(base, vec3<f32>(0.20, 0.20, 0.205), letter);
+            base = mix(base, vec3<f32>(0.20, 0.20, 0.205), letter * select(0.48, 0.0, modern));
+            if xm == 4.0 && v.side < 0.0 {
+                // Recessed proximity sensor in the left ear pad.
+                let lens = capsule(inside.yx - vec2<f32>(1.32, 1.04), 0.19, 0.27);
+                base = mix(base, vec3<f32>(0.032), cover(lens - 0.09));
+                base = mix(base, vec3<f32>(0.004, 0.004, 0.009), cover(lens));
+                rough = mix(rough, 0.24, cover(lens));
+            }
         }
         case DRIVER: {
-            let r = length(v.local.xy);
+            let r = length(v.local.xy) / scene.design.w;
             let ribs = 0.5 + 0.5 * cos(atan2(v.local.y, v.local.x) * 36.0);
             base = vec3<f32>(0.055, 0.056, 0.060);
             rough = 0.34;
@@ -236,27 +278,43 @@ fn fs(v: Varying) -> @location(0) vec4<f32> {
 
     // The baffle behind the cushion: a gasket, vents and the clips' slots.
     if v.region == 0u && v.local.z < -0.2 {
-        let d = oval(v.local.xy, vec2<f32>(3.75, 4.55));
+        let d = oval(v.local.xy, radii);
         let gasket = cover(abs(d + 0.50) - 0.09);
         base *= 1.0 - 0.75 * gasket;
         rough = mix(rough, 0.75, gasket);
-        let angle = atan2(v.local.y / 4.55, v.local.x / 3.75) / 6.2832;
+        let angle = atan2(v.local.y / radii.y, v.local.x / radii.x) / 6.2832;
         let clip = max(abs(fract(angle * 8.0) - 0.5) * 2.4 - 0.22, abs(d + 0.92) - 0.09);
         let vent = max(abs(d + 1.42) - 0.05, 0.30 - abs(fract(angle * 40.0) - 0.5));
         base *= 1.0 - 0.88 * max(cover(clip), cover(vent));
     }
 
-    // Markings, on the outside of the cups only.
-    if v.local.z > 0.4 {
-        if (v.region == 0u || v.region == PLATE) && v.local.z > 1.5 {
-            // The microphone slot under the yoke.
+    if v.region == 0u && w > 0.0 {
+        if modern {
+            // The XM5 grilles sit on the parting line. The four XM6 grilles sit higher on the shoulder.
+            let seam = cover(abs(w - 0.63) - 0.018);
+            base *= 1.0 - 0.76 * seam;
+            let a = atan2(v.local.y / radii.y, v.local.x / radii.x);
+            let count = select(3.0, 4.0, xm == 6.0);
+            let pitch = 6.283185 / count;
+            let arc = (fract((a + 0.19) / pitch + 0.5) - 0.5) * pitch * 4.1;
+            let mic = vec2<f32>(arc, (w - select(0.63, 1.28, xm == 6.0)) * 1.22);
+            let slot = capsule(mic, 0.34, 0.077);
+            let grille = select(copper * 0.27, vec3<f32>(0.014 + 0.051 * light), xm == 6.0);
+            let bars = 0.76 + 0.24 * cos(arc * 65.0);
+            base = mix(base, vec3<f32>(0.003), cover(slot - 0.035));
+            base = mix(base, grille * bars, cover(slot));
+            rough = mix(rough, 0.81, cover(slot));
+        } else if w < 1.58 {
+            let seam = cover(abs(w-1.42) - 0.024);
+            base *= 1.0 - 0.67 * seam;
+        } else {
             let slot = uv - vec2<f32>(0.0, 3.33);
             let outer = capsule(slot, 0.40, 0.150);
             let inner = capsule(slot, 0.40, 0.088);
             let ring = cover(outer) * (1.0 - cover(inner));
             base = mix(base, copper, ring);
             metal = mix(metal, 1.0, ring);
-            rough = mix(rough, 0.28, ring);
+            rough = mix(rough, 0.33, ring);
             let mesh = 0.4 + 0.6 * step(0.5, fract(slot.x * 9.0));
             base = mix(base, vec3<f32>(0.004) + copper * 0.03 * mesh, cover(inner));
         }
@@ -298,7 +356,7 @@ fn fs(v: Varying) -> @location(0) vec4<f32> {
 
     // The driver breathes in the accent color while its cup is open.
     if v.region == DRIVER {
-        let r = length(v.local.xy);
+        let r = length(v.local.xy) / scene.design.w;
         color += scene.accent.rgb * 0.10 * smoothstep(1.7, 0.4, r) * ao;
     }
 

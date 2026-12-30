@@ -112,7 +112,7 @@ The first build downloads [Rune](https://github.com/anomalyco/rune) with its his
 No headphones around? Look at it with sample data:
 
 ```bash
-cargo run -- --scene hero   # or xm6, ambient, open, flat, buttons, port, ldac, settings, waiting
+cargo run -- --scene hero   # or xm3, xm4, xm5, xm6, ambient, open, flat, buttons, port, ldac, settings, waiting
 ```
 
 ## Which headphones
@@ -126,7 +126,7 @@ Sony has two control protocols, and Oto speaks both. It asks the headphones what
 
 Oto doesn't update firmware: that takes Sony's phone app. For the WH-1000XM2, WH-1000XM3 and WI-1000X it tells you if you have the last version, 4.5.2.
 
-Have a pair? [Tell us how it went](https://github.com/tiagem/oto/issues/new?template=headphones.yml). It's the most useful contribution there is right now. The 3D model is a generic over-ear pair, whatever you connect.
+Have a pair? [Tell us how it went](https://github.com/tiagem/oto/issues/new?template=headphones.yml). It's the most useful contribution there is right now. Oto uses a separate 3D model for each of the WH-1000XM3, XM4, XM5 and XM6. Other devices use the XM3 shape.
 
 <details>
 <summary><b>How it works</b></summary>

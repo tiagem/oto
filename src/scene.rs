@@ -1,7 +1,7 @@
 //! The state of the 3D stage: the camera, the pose of the headphones and what the pointer is on.
 //! Everything here glides toward a target on springs; [`Scene::step`] advances them.
 
-use crate::model::{self, Hit, Matrix, P, Pose, Region, Side, multiply};
+use crate::model::{self, Generation, Hit, Matrix, P, Pose, Region, Side, multiply};
 use crate::shade::Shade;
 
 /// Where the camera looks when nothing in particular is in focus.
@@ -80,6 +80,7 @@ pub enum View {
 }
 
 pub struct Scene {
+    pub generation: Generation,
     pub yaw: Glide,
     pub pitch: Glide,
     pub distance: Glide,
@@ -111,6 +112,7 @@ impl Default for Scene {
     fn default() -> Scene {
         let camera = |v| Glide::new(v, 0.75, 1.0);
         Scene {
+            generation: Generation::default(),
             yaw: camera(0.62),
             pitch: camera(0.14),
             distance: camera(HERO),
@@ -272,7 +274,7 @@ impl Scene {
 
     fn poses(&self) -> Pose {
         // A cushion swinging shut stops at the cup instead of springing into it.
-        Pose::new(self.swivel.map(|g| g.value), self.door.map(|g| g.value.max(0.0)))
+        Pose::new(self.generation, self.swivel.map(|g| g.value), self.door.map(|g| g.value.max(0.0)))
     }
 
     /// The camera's position and its right, up and forward axes.
@@ -349,7 +351,9 @@ impl Scene {
         let elapsed = WAVE_SECONDS - self.wave_left;
         let strength = (elapsed / 0.6).min(self.wave_left / 1.6).clamp(0.0, 1.0);
         let ([ru, rv], age) = self.ripple.unwrap_or(([0.0; 2], -1.0));
+        let (a, b) = self.generation.outline();
         Uniforms {
+            design: [self.generation as u8 as f32 + 3.0, a, b, self.generation.driver_scale()],
             view_projection: self.view_projection(aspect),
             parts: [pose.cups[0], pose.cups[1], pose.cushions[0], pose.cushions[1], IDENTITY],
             eye: wide(eye, 1.0),
@@ -386,6 +390,7 @@ pub struct Uniforms {
     pub ripple: [f32; 4],
     pub accent: [f32; 4],
     pub plastic: [f32; 4],
+    pub design: [f32; 4],
 }
 
 #[cfg(test)]
@@ -430,22 +435,24 @@ mod tests {
 
     #[test]
     fn cushions_never_pass_through_the_headphones() {
-        for side in Side::BOTH {
-            let mut scene = Scene::default();
-            let closed = model::overlap(&scene.poses(), side);
-            let mut worst = (0.0f32, 0);
-            // Open it, then close it again.
-            for (phase, open) in [(0, Some(side)), (1000, None)] {
-                scene.set_open(open);
-                for frame in 0..180 {
-                    scene.step(1.0 / 60.0);
-                    let deep = model::overlap(&scene.poses(), side);
-                    if deep > worst.0 {
-                        worst = (deep, phase + frame);
+        for generation in Generation::ALL {
+            for side in Side::BOTH {
+                let mut scene = Scene { generation, ..Scene::default() };
+                let closed = model::overlap(&scene.poses(), side);
+                let mut worst = (0.0f32, 0);
+                // Open it, then close it again.
+                for (phase, open) in [(0, Some(side)), (1000, None)] {
+                    scene.set_open(open);
+                    for frame in 0..180 {
+                        scene.step(1.0 / 60.0);
+                        let deep = model::overlap(&scene.poses(), side);
+                        if deep > worst.0 {
+                            worst = (deep, phase + frame);
+                        }
                     }
                 }
+                assert!(worst.0 < closed + 0.05, "{generation:?} {side:?}: {worst:?}, {closed} when closed");
             }
-            assert!(worst.0 < closed + 0.05, "{side:?}: {worst:?}, {closed} when closed");
         }
     }
 }
