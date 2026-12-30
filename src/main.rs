@@ -33,11 +33,20 @@ fn main() {
         .transparent(true)
         .titlebar(Titlebar::new(ui::TITLEBAR))
         // The menu bar item stays when the window closes.
-        .keep_running();
+        .keep_running()
+        // With only the menu bar item left there's nothing to draw.
+        .release_gpu_when_closed();
     for item in menus() {
         app = app.menu_item(item);
     }
     let handle = app.handle();
+    // A scene stands in for the headset (`--scene hero`), and a snapshot needs none.
+    let live = !rune::is_headless() && !std::env::args().any(|arg| arg == "--scene");
+    // Doesn't wait for the window, which takes longer to come up than the headset to answer.
+    let mut link = live.then(|| {
+        let app = handle.clone();
+        bluetooth::start(move |event| app.update(move |s, _| s.hear(event)))
+    });
     if !rune::is_headless() {
         // Before the window opens, so it doesn't open in the wrong colors.
         handle.set_color_scheme(prefs::Prefs::load().theme);
@@ -48,11 +57,7 @@ fn main() {
         if std::mem::replace(&mut started, true) || rune::is_headless() {
             return;
         }
-        // A scene stands in for the headset (`--scene hero`).
-        let demo = std::env::args().any(|arg| arg == "--scene");
-        let app = handle.clone();
-        let link = (!demo).then(|| bluetooth::start(move |event| app.update(move |s, _| s.hear(event))));
-        let app = handle.clone();
+        let (app, link) = (handle.clone(), link.take());
         handle.update(move |s, _| s.attach(app, link));
     })
     .run();
