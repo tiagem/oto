@@ -68,7 +68,11 @@ impl Session {
         // Changes go before any questions left.
         let at = self.waiting.iter().position(|waiting| waiting.command.is_none()).unwrap_or(self.waiting.len());
         let opening = self.in_flight.is_none() && self.sequence == 0 && at == 0 && self.waiting.len() > 3;
-        self.waiting.insert(if opening { 3 } else { at }, Outgoing { message, command: Some(command) });
+        let at = if opening { 3 } else { at };
+        self.waiting.insert(at, Outgoing { message, command: Some(command) });
+        if let Some(message) = command.check() {
+            self.waiting.insert(at + 1, Outgoing { message, command: None });
+        }
     }
 
     /// Whether a change of the user's hasn't reached the headset, so what it reports is old.
@@ -256,6 +260,22 @@ mod tests {
         fake.run(|_| None);
         assert_eq!(fake.heard[2], [0x06, 0x00]);
         assert_eq!(fake.heard[3][0], 0x68);
+    }
+
+    #[test]
+    fn a_position_the_headset_turns_down_goes_back() {
+        for (knows, expected) in [(true, 0x13), (false, 0x11)] {
+            let mut fake = Fake::new();
+            fake.run(|_| None);
+            fake.heard.clear();
+            fake.headset.position = Some(0x11);
+            let command = Command::Position(0x13);
+            command.apply(&mut fake.headset);
+            fake.session.send(command);
+            fake.run(|message| (message == [0x46, 0x02]).then(|| vec![0x47, 0x02, if knows { 0x13 } else { 0x11 }]));
+            assert_eq!(fake.heard, [vec![0x48, 0x02, 0x13], vec![0x46, 0x02]]);
+            assert_eq!(fake.headset.position, Some(expected));
+        }
     }
 
     #[test]
