@@ -1,0 +1,49 @@
+name: Release
+
+# Push a tag like v0.1.0, matching the version in Cargo.toml, to publish the app and update the
+# Homebrew cask.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  # Rune's repository is large; git fetches it faster than cargo does.
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+
+jobs:
+  release:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the tag against Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::The tag is $GITHUB_REF_NAME, but Cargo.toml says $version"; exit 1; }
+          echo "ZIP=dist/Oto-$version.zip" >> "$GITHUB_ENV"
+      - name: Install the toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - run: cargo test --locked
+      - run: ./scripts/bundle.sh --zip
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "$ZIP" --verify-tag --generate-notes
+      - uses: actions/checkout@v4
+        with:
+          repository: tiagem/homebrew-tap
+          ssh-key: ${{ secrets.TAP_KEY }}
+          path: tap
+      - name: Update the Homebrew cask
+        run: |
+          mkdir -p tap/Casks
+          ./scripts/cask.sh "$ZIP" > tap/Casks/oto.rb
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/oto.rb
+          git diff --cached --quiet || { git commit -m "Update Oto to $GITHUB_REF_NAME"; git push; }

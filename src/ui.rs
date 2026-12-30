@@ -50,17 +50,19 @@ pub struct Look {
     pub ink: Color,
     pub accent: Color,
     pub kit: Kit,
+    /// The setting whose help stays open, as in [`State::explained`].
+    explained: Option<String>,
 }
 
 impl Look {
-    pub fn new(dark: bool) -> Look {
+    pub fn new(s: &State, dark: bool) -> Look {
         let accent = if dark { Color::srgb(0xf0_9a62) } else { Color::srgb(0xb4_5a22) };
         let (bg, fg) =
             if dark { (Color::srgb(0x1b_1b1d), Color::srgb(0xf5_f5f7)) } else { (Color::srgb(0xf4_f4f6), Color::srgb(0x1d_1d1f)) };
         let mut kit = Kit::from_palette(PaletteSeed { bg, fg, accent });
         // White in both appearances, as the system's are.
         (kit.c.knob, kit.c.knob_on) = (Color::WHITE, Color::WHITE);
-        Look { dark, ink: fg, accent, kit }
+        Look { dark, ink: fg, accent, kit, explained: s.explained.clone() }
     }
 
     pub fn soft(&self) -> Color {
@@ -89,7 +91,8 @@ impl Look {
         self.ink.alpha(0.06)
     }
 
-    /// How tooltips look. They come up sooner than the system's, which are easy to miss.
+    /// How tooltips look. They come up sooner than the system's, which are easy to miss. They don't
+    /// fade: with the stage moving, Rune leaves the tooltip at the fade's first, see-through frame.
     pub fn help(&self) -> HelpLook {
         HelpLook::system(self.dark)
             .font(TextStyle::new(12.0, 400.0))
@@ -99,7 +102,6 @@ impl Look {
             .margin(8.0)
             .delay(0.35)
             .skip_delay(0.4)
-            .fade(0.12, 0.08, 0.98)
             .on_focus(true)
     }
 
@@ -128,7 +130,7 @@ impl Look {
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let look = Look::new(s.prefs.dark(cx.system_dark()));
+    let look = Look::new(s, s.prefs.dark(cx.system_dark()));
     if s.dark.replace(look.dark) != look.dark {
         s.draw_leaders();
     }
@@ -536,10 +538,24 @@ pub fn section(key: &str, title: &str, rows: Vec<El>, look: &Look) -> Option<El>
 
 pub fn setting(name: &str, control: El, look: &Look) -> El {
     let help = about(name).map(|help| {
+        let (pressed, left, blurred) = (name.to_owned(), name.to_owned(), name.to_owned());
         el().key(format!("about-{name}"))
-            .role("img")
+            .role("button")
             .label(format!("About {name}"))
             .help(help)
+            // A press hides a tooltip, but here it's a way to ask for it.
+            .help_open(look.explained.as_deref() == Some(name))
+            .on_press(move |s: &mut State| s.explain(&pressed))
+            .on_hover_change(move |s: &mut State, inside, _| {
+                if !inside {
+                    s.stop_explaining(&left);
+                }
+            })
+            .on_focus_change(move |s: &mut State, focused, _| {
+                if !focused {
+                    s.stop_explaining(&blurred);
+                }
+            })
             .focusable(true)
             .size(20.0, 24.0)
             .center()

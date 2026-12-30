@@ -125,8 +125,17 @@ pub fn preset_name(id: u8) -> &'static str {
 pub const SURROUND: [(u8, &str); 5] =
     [(0x00, "Off"), (0x01, "Outdoor Festival"), (0x02, "Arena"), (0x03, "Concert Hall"), (0x04, "Club")];
 
-pub const SOUND_POSITION: [(u8, &str); 6] =
-    [(0x00, "Off"), (0x03, "Front"), (0x01, "Front Left"), (0x02, "Front Right"), (0x11, "Rear Left"), (0x12, "Rear Right")];
+/// Left is 1, right is 2, both are 3, and the rear adds 0x10. Sony's app has no plain rear, so
+/// that one follows from the others; a headset that doesn't know it keeps the position it had.
+pub const SOUND_POSITION: [(u8, &str); 7] = [
+    (0x00, "Off"),
+    (0x03, "Front"),
+    (0x01, "Front Left"),
+    (0x02, "Front Right"),
+    (0x13, "Rear"),
+    (0x11, "Rear Left"),
+    (0x12, "Rear Right"),
+];
 
 /// Automatic power off. The ids are the same in both dialects.
 pub const POWER_OFF_TIMERS: [(u8, &str); 5] =

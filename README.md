@@ -95,7 +95,19 @@ The model takes the color of your headphones, or any of six you pick in Settings
 
 ## Get started
 
-You need Xcode's command line tools and Rust. With [Homebrew](https://brew.sh):
+On a Mac with Apple silicon, with [Homebrew](https://brew.sh):
+
+```bash
+brew install --cask tiagem/tap/oto
+```
+
+Or download the latest zip from the [releases](https://github.com/tiagem/oto/releases/latest) and move Oto to your Applications folder.
+
+Oto isn't notarized by Apple, so macOS blocks it the first time. Open it once, then press **Open Anyway** in System Settings › Privacy & Security. Pair your headphones in System Settings › Bluetooth, and allow Oto to use Bluetooth when macOS asks.
+
+### Build it yourself
+
+You need Xcode's command line tools and Rust:
 
 ```bash
 brew install rustup
@@ -107,7 +119,7 @@ cd oto
 open dist/Oto.app
 ```
 
-The first build downloads [Rune](https://github.com/anomalyco/rune) with its history, so give it a few minutes. Pair your headphones in System Settings › Bluetooth, and allow Oto to use Bluetooth when macOS asks.
+The first build downloads [Rune](https://github.com/anomalyco/rune) with its history, so give it a few minutes.
 
 No headphones around? Look at it with sample data:
 
