@@ -40,6 +40,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleName</key><string>Oto</string>
   <key>CFBundleExecutable</key><string>oto</string>
   <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleIconName</key><string>AppIcon</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
@@ -53,6 +54,11 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+# What macOS says for Oto, in its other language.
+mkdir "$app/Contents/Resources/pt-PT.lproj"
+cat > "$app/Contents/Resources/pt-PT.lproj/InfoPlist.strings" <<STRINGS
+"NSBluetoothAlwaysUsageDescription" = "O Oto usa o Bluetooth para ler e alterar as definições dos seus auscultadores.";
+STRINGS
 codesign --force --options runtime --entitlements scripts/entitlements.plist --sign "${CODESIGN_IDENTITY:--}" "$app"
 echo "Built $app"
 

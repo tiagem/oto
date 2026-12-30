@@ -82,7 +82,7 @@ Liquid Glass, SF Symbols, native menus and light and dark appearances. The batte
 
 ### Your colors, your way
 
-The model takes the color of your headphones, or any of six you pick in Settings (<kbd>⌘</kbd> <kbd>,</kbd>). Choose a light or dark theme, open Oto at login, or hide the labels, the sound waves and the menu bar icon.
+The model takes the color of your headphones, or any of six you pick in Settings (<kbd>⌘</kbd> <kbd>,</kbd>). Choose a light or dark theme, open Oto at login, or hide the labels, the sound waves and the menu bar icon. Oto speaks English and European Portuguese, and follows your Mac unless you pick one.
 
 </td>
 <td width="50%" align="center">
@@ -176,9 +176,10 @@ Have a pair? [Tell us how it went](https://github.com/tiagem/oto/issues/new?temp
 | `src/protocol/` | Framing, both command sets and the conversation, with no Bluetooth in it |
 | `src/bluetooth.rs` | The link |
 | `src/scene.rs`, `src/render/` | Camera, poses and drawing |
-| `src/app.rs`, `src/ui.rs` | State, gestures and the window |
+| `src/app.rs`, `src/ui.rs`, `src/menus.rs` | State, gestures, the window and the menu bar |
 | `src/settings.rs`, `src/prefs.rs` | The Settings window, and what it keeps |
 | `src/shade.rs`, `src/help.rs` | The model's colors, and the help texts |
+| `src/language.rs`, `src/portuguese.rs` | The interface's language, and the Portuguese texts |
 | `src/scripting.rs`, `assets/Oto.sdef` | AppleScript, and its dictionary |
 
 </details>

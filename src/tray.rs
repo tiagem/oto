@@ -3,13 +3,22 @@
 use rune::{AppHandle, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec};
 
 use crate::app::{State, mode_name};
+use crate::language::{self, Language, tr};
 use crate::protocol::{Headset, NoiseMode};
 use crate::symbols;
 
 pub struct MenuBar {
     tray: Tray,
     /// What it shows, to leave the system alone while nothing changed.
-    shown: Option<(String, Vec<(NoiseMode, bool)>)>,
+    shown: Option<Shown>,
+}
+
+#[derive(PartialEq)]
+struct Shown {
+    title: String,
+    /// The modes, and which is on.
+    modes: Vec<(NoiseMode, bool)>,
+    language: Language,
 }
 
 impl MenuBar {
@@ -44,11 +53,11 @@ impl MenuBar {
             let now = headset.noise.map(|noise| noise.mode);
             headset.noise_modes().iter().map(|mode| (*mode, now == Some(*mode))).collect()
         });
-        let next = Some((title, modes));
+        let next = Some(Shown { title, modes, language: language::current() });
         if self.shown == next {
             return;
         }
-        if let Some((title, modes)) = &next {
+        if let Some(Shown { title, modes, .. }) = &next {
             self.tray.set_title(title.clone());
             self.tray.set_menu(menu(modes));
         }
@@ -58,12 +67,12 @@ impl MenuBar {
 
 const MODES: [NoiseMode; 4] = [NoiseMode::Canceling, NoiseMode::Wind, NoiseMode::Ambient, NoiseMode::Off];
 
-fn menu(modes: &[(NoiseMode, bool)]) -> Vec<TrayItem> {
+pub fn menu(modes: &[(NoiseMode, bool)]) -> Vec<TrayItem> {
     let mut items: Vec<TrayItem> =
-        modes.iter().map(|(mode, checked)| TrayItem::check(mode_name(*mode), mode_name(*mode), *checked)).collect();
+        modes.iter().map(|(mode, checked)| TrayItem::check(mode_name(*mode), tr(mode_name(*mode)), *checked)).collect();
     if items.is_empty() {
-        items.push(TrayItem::Action { id: "none".into(), label: "Not Connected".into(), enabled: false });
+        items.push(TrayItem::Action { id: "none".into(), label: tr("Not Connected").into(), enabled: false });
     }
-    items.extend([TrayItem::Separator, TrayItem::action("open", "Open Oto"), TrayItem::action("quit", "Quit Oto")]);
+    items.extend([TrayItem::Separator, TrayItem::action("open", tr("Open Oto")), TrayItem::action("quit", tr("Quit Oto"))]);
     items
 }

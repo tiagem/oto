@@ -4,7 +4,10 @@ mod app;
 mod bluetooth;
 mod demo;
 mod help;
+mod language;
+mod menus;
 mod model;
+mod portuguese;
 mod prefs;
 mod protocol;
 mod render;
@@ -16,10 +19,9 @@ mod symbols;
 mod tray;
 mod ui;
 
-use app::{Action, State};
-use model::Side;
-use protocol::NoiseMode;
-use rune::{App, AppSpec, MenuItem, Titlebar};
+use app::State;
+use prefs::Prefs;
+use rune::{App, AppSpec, Titlebar};
 
 fn main() {
     let spec = AppSpec {
@@ -37,7 +39,10 @@ fn main() {
         .keep_running()
         // With only the menu bar item left there's nothing to draw.
         .release_gpu_when_closed();
-    for item in menus() {
+    // Before anything is named or drawn, so it isn't in the wrong language or colors at first.
+    let prefs = if rune::is_headless() { Prefs::default() } else { Prefs::load() };
+    language::adopt(prefs.language);
+    for item in menus::items() {
         app = app.menu_item(item);
     }
     let handle = app.handle();
@@ -49,8 +54,7 @@ fn main() {
         bluetooth::start(move |event| app.update(move |s, _| s.hear(event)))
     });
     if !rune::is_headless() {
-        // Before the window opens, so it doesn't open in the wrong colors.
-        handle.set_color_scheme(prefs::Prefs::load().theme);
+        handle.set_color_scheme(prefs.theme);
     }
     scripting::start(handle.clone());
     let mut started = false;
@@ -63,30 +67,4 @@ fn main() {
         handle.update(move |s, _| s.attach(app, link));
     })
     .run();
-}
-
-fn menus() -> Vec<MenuItem<State>> {
-    let item = |menu: &str, title: &str, keys: &str, action: fn(&mut State)| {
-        let item = MenuItem::with_action(title, move |s: &mut State, _| action(s)).menu(menu);
-        match keys.parse() {
-            Ok(shortcut) => item.key_equivalent(shortcut),
-            Err(_) => item,
-        }
-    };
-    let settings = MenuItem::with_action("Settings…", settings::open);
-    vec![
-        match "cmd+,".parse() {
-            Ok(shortcut) => settings.key_equivalent(shortcut),
-            Err(_) => settings,
-        },
-        item("Noise", "Noise Canceling", "cmd+1", |s| s.set_mode(NoiseMode::Canceling)),
-        item("Noise", "Wind Reduction", "cmd+2", |s| s.set_mode(NoiseMode::Wind)),
-        item("Noise", "Ambient Sound", "cmd+3", |s| s.set_mode(NoiseMode::Ambient)),
-        item("Noise", "Noise Control Off", "cmd+4", |s| s.set_mode(NoiseMode::Off)),
-        item("Model", "Front", "cmd+0", |s| s.scene.set_open(None)),
-        item("Model", "Fold or Unfold", "cmd+f", |s| s.act(Action::Flat)),
-        item("Model", "Open or Close Left Cushion", "cmd+l", |s| s.act(Action::Cushion(Side::Left))),
-        item("Model", "Open or Close Right Cushion", "cmd+r", |s| s.act(Action::Cushion(Side::Right))),
-        item("Model", "Next Color", "cmd+shift+c", State::next_shade),
-    ]
 }

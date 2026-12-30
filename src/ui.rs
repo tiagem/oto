@@ -13,6 +13,7 @@ use rune_kit::{Kit, PaletteSeed, Slider, Switch};
 use crate::app::{Action, Spot, State, Status, mode_name};
 use crate::bluetooth::Request;
 use crate::help::about;
+use crate::language::{fill, tr};
 use crate::protocol::{self as sony, Bands, Command, Headset, NoiseMode, Optimizer};
 use crate::render::STAGE;
 use crate::symbols::symbol;
@@ -158,8 +159,8 @@ fn gear(look: &Look) -> El {
         .size(GEAR, GEAR)
         .center()
         .role("button")
-        .label("Settings")
-        .help("Settings")
+        .label(tr("Settings"))
+        .help(tr("Settings"))
         .help_keys(["⌘", ","])
         .focusable(true)
         .cursor(Cursor::Pointer)
@@ -174,7 +175,7 @@ fn stage(s: &State, look: &Look) -> El {
     let scene = rune::effect(STAGE)
         .key("stage")
         .role("img")
-        .label("Your headphones. Drag to turn them, press a part to use it.")
+        .label(tr("Your headphones. Drag to turn them, press a part to use it."))
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
@@ -211,14 +212,14 @@ fn stage(s: &State, look: &Look) -> El {
 fn identity(s: &State, look: &Look) -> El {
     let (title, detail) = match &s.status {
         Status::Connected(headset) => (headset.model.clone(), None),
-        Status::Connecting(name) => (name.clone(), Some("Connecting…".to_owned())),
-        Status::Starting => ("Headphones".into(), Some("Looking…".into())),
-        Status::Denied => ("Headphones".into(), Some("Bluetooth Is Off Limits".into())),
-        Status::Waiting { .. } => ("Headphones".into(), Some("Not Connected".into())),
+        Status::Connecting(name) => (name.clone(), Some("Connecting…")),
+        Status::Starting => (tr("Headphones").into(), Some("Looking…")),
+        Status::Denied => (tr("Headphones").into(), Some("Bluetooth Is Off Limits")),
+        Status::Waiting { .. } => (tr("Headphones").into(), Some("Not Connected")),
     };
     let detail = match (detail, s.headset()) {
         (_, Some(headset)) => vitals(headset, look),
-        (detail, None) => row().child(text(detail.unwrap_or_default()).font(BODY).color(look.soft())),
+        (detail, None) => row().child(text(detail.map_or("", tr)).font(BODY).color(look.soft())),
     };
     let plate = look
         .plate(el().key("title-plate"), 14.0)
@@ -251,10 +252,10 @@ fn vitals(headset: &Headset, look: &Look) -> El {
     if let Some([left, right]) = headset.buds {
         for (name, bud) in [("L", left), ("R", right)] {
             let shown = bud.map_or("–".to_owned(), |bud| format!("{}%", bud.level));
-            parts = parts.child(text(format!("{name} {shown}")).font(BODY).color(look.soft()));
+            parts = parts.child(text(format!("{} {shown}", tr(name))).font(BODY).color(look.soft()));
         }
         if let Some(case) = headset.case {
-            parts = parts.child(text(format!("Case {}%", case.level)).font(BODY).color(look.soft()));
+            parts = parts.child(text(fill("Case {}%", case.level)).font(BODY).color(look.soft()));
         }
     } else if let Some(battery) = headset.battery {
         let (icon, percent, color) = level(battery);
@@ -270,12 +271,15 @@ fn vitals(headset: &Headset, look: &Look) -> El {
 fn label(s: &State, spot: &Spot, look: &Look) -> El {
     let action = spot.action;
     let (name, value) = match action {
-        Action::Noise => ("NC/AMBIENT", s.headset().and_then(|h| h.noise).map_or("", |noise| short_name(noise.mode)).to_owned()),
-        Action::Touch => ("Touch Panel", if s.headset().and_then(|h| h.touch) == Some(true) { "On" } else { "Off" }.into()),
-        Action::Cushion(side) => ("Cushion", if s.scene.open == Some(side) { "Close" } else { "Open" }.into()),
-        Action::Flat => ("Cups", if s.scene.flat { "Unfold" } else { "Fold Flat" }.into()),
+        Action::Noise => {
+            ("NC/AMBIENT", s.headset().and_then(|h| h.noise).map_or("", |noise| tr(short_name(noise.mode))).to_owned())
+        }
+        Action::Touch => ("Touch Panel", tr(if s.headset().and_then(|h| h.touch) == Some(true) { "On" } else { "Off" }).into()),
+        Action::Cushion(side) => ("Cushion", tr(if s.scene.open == Some(side) { "Close" } else { "Open" }).into()),
+        Action::Flat => ("Cups", tr(if s.scene.flat { "Unfold" } else { "Fold Flat" }).into()),
         Action::Charge => ("USB-C", s.headset().and_then(Headset::charge).map(|b| format!("{}%", b.level)).unwrap_or_default()),
     };
+    let name = tr(name);
     // It hangs from the end of its line, on the side away from the model's point.
     let tag = col().key("tag");
     let mut tag = if spot.reach[0] < 0.0 {
@@ -348,7 +352,7 @@ fn dock(s: &State, look: &Look) -> El {
         col()
             .key(format!("mode-{mode:?}"))
             .role("radio")
-            .label(mode_name(mode))
+            .label(tr(mode_name(mode)))
             .help(about(mode_name(mode)).unwrap_or_default())
             .checked(chosen)
             .focusable(true)
@@ -359,15 +363,15 @@ fn dock(s: &State, look: &Look) -> El {
             .cursor(Cursor::Pointer)
             .on_press(move |s: &mut State| s.set_mode(mode))
             .child(el().h(20.0).center().child(symbol(icon, 15.0, color)))
-            .child(text(name).font(SMALL).color(if chosen { look.ink } else { look.soft() }))
+            .child(text(tr(name)).font(SMALL).color(if chosen { look.ink } else { look.soft() }))
     });
-    let bar = row().key("modes").role("radiogroup").label("Noise Control").child(pill).children(segments);
+    let bar = row().key("modes").role("radiogroup").label(tr("Noise Control")).child(pill).children(segments);
     let ambient = (noise.mode == NoiseMode::Ambient).then(|| {
         let (min, max) = (headset.ambient_min(), headset.ambient_max);
         let slider = Slider::new("ambient", f32::from(noise.level))
             .range(f32::from(min)..=f32::from(max))
             .step(1.0)
-            .label("Ambient Sound Level")
+            .label(tr("Ambient Sound Level"))
             .hide_label()
             .fill()
             .width(modes.len() as f32 * SEGMENT - 176.0)
@@ -376,7 +380,7 @@ fn dock(s: &State, look: &Look) -> El {
         let voice = row()
             .key("voice")
             .role("switch")
-            .label("Focus on Voice")
+            .label(tr("Focus on Voice"))
             .help(about("Focus on Voice").unwrap_or_default())
             .checked(noise.voice)
             .focusable(true)
@@ -390,7 +394,7 @@ fn dock(s: &State, look: &Look) -> El {
             .cursor(Cursor::Pointer)
             .on_press(|s: &mut State| s.change_noise(|noise| noise.voice = !noise.voice))
             .child(symbol("person.wave.2", 11.0, if noise.voice { look.accent } else { look.soft() }))
-            .child(text("Voice").font(SMALL).color(look.ink));
+            .child(text(tr("Voice")).font(SMALL).color(look.ink));
         row()
             .key("ambient-row")
             .h(40.0)
@@ -415,9 +419,9 @@ fn reach_out(s: &State, look: &Look) -> El {
             .child(text(label).font(HEADING).color(look.ink))
     };
     match &s.status {
-        Status::Denied => pill("allow", "hand.raised", "Allow Bluetooth in System Settings".into())
+        Status::Denied => pill("allow", "hand.raised", tr("Allow Bluetooth in System Settings").into())
             .role("button")
-            .label("Allow Bluetooth in System Settings")
+            .label(tr("Allow Bluetooth in System Settings"))
             .focusable(true)
             .cursor(Cursor::Pointer)
             .on_press(|_: &mut State, tx: &mut Tx| {
@@ -428,9 +432,9 @@ fn reach_out(s: &State, look: &Look) -> El {
             let buttons = paired.iter().map(|device| {
                 let address = device.address.clone();
                 let label = if failed.as_ref() == Some(&device.name) {
-                    format!("Try {} Again", device.name)
+                    fill("Try {} Again", &device.name)
                 } else {
-                    format!("Connect {}", device.name)
+                    fill("Connect {}", &device.name)
                 };
                 pill(&format!("connect-{address}"), "headphones", label.clone())
                     .role("button")
@@ -440,14 +444,14 @@ fn reach_out(s: &State, look: &Look) -> El {
                     .on_press(move |s: &mut State| s.request(Request::Connect(address.clone())))
             });
             let hint = match (paired.is_empty(), failed) {
-                (_, Some(name)) => Some(format!("{name} didn't answer. Are they on?")),
-                (true, None) => Some("Pair your headphones in Bluetooth settings first".to_owned()),
+                (_, Some(name)) => Some(fill("{} didn't answer. Are they on?", name)),
+                (true, None) => Some(tr("Pair your headphones in Bluetooth settings first").to_owned()),
                 _ => None,
             };
             let hint = hint.map(|hint| text(hint).key("hint").font(BODY).color(look.soft()));
             col().key("waiting").items_center().gap(10.0).children(hint).child(row().gap(10.0).children(buttons))
         }
-        Status::Connecting(name) => pill("connecting", "antenna.radiowaves.left.and.right", format!("Connecting to {name}…")),
+        Status::Connecting(name) => pill("connecting", "antenna.radiowaves.left.and.right", fill("Connecting to {}…", name)),
         Status::Starting | Status::Connected(_) => el().key("nothing"),
     }
 }
@@ -498,8 +502,8 @@ fn empty(look: &Look) -> El {
             col()
                 .grow(1.0)
                 .gap(2.0)
-                .child(text(title.to_owned()).font(HEADING).color(look.ink))
-                .child(text(detail.to_owned()).w_full().wrap().font(BODY).color(look.soft())),
+                .child(text(tr(title).to_owned()).font(HEADING).color(look.ink))
+                .child(text(tr(detail).to_owned()).w_full().wrap().font(BODY).color(look.soft())),
         )
     };
     col()
@@ -517,6 +521,7 @@ fn empty(look: &Look) -> El {
         ))
 }
 
+/// A titled group. As in the rows below, the names come in English.
 pub fn section(key: &str, title: &str, rows: Vec<El>, look: &Look) -> Option<El> {
     if rows.is_empty() {
         return None;
@@ -531,7 +536,7 @@ pub fn section(key: &str, title: &str, rows: Vec<El>, look: &Look) -> Option<El>
             .key(format!("section-{key}"))
             .w_full()
             .gap(7.0)
-            .child(text(title.to_owned()).font(HEADING).color(look.soft()).px(12.0))
+            .child(text(tr(title).to_owned()).font(HEADING).color(look.soft()).px(12.0))
             .child(col().w_full().radius(14.0).continuous_corners().clip_rounded(14.0).fill(look.group()).children(rows)),
     )
 }
@@ -541,7 +546,7 @@ pub fn setting(name: &str, control: El, look: &Look) -> El {
         let (pressed, left, blurred) = (name.to_owned(), name.to_owned(), name.to_owned());
         el().key(format!("about-{name}"))
             .role("button")
-            .label(format!("About {name}"))
+            .label(fill("About {}", tr(name)))
             .help(help)
             // A press hides a tooltip, but here it's a way to ask for it.
             .help_open(look.explained.as_deref() == Some(name))
@@ -562,7 +567,7 @@ pub fn setting(name: &str, control: El, look: &Look) -> El {
             .radius(6.0)
             .child(symbol("info.circle", 11.0, look.faint()))
     });
-    let name = row().grow(1.0).gap(3.0).items_center().child(text(name.to_owned()).font(BODY).color(look.ink)).children(help);
+    let name = row().grow(1.0).gap(3.0).items_center().child(text(tr(name).to_owned()).font(BODY).color(look.ink)).children(help);
     row().w_full().min_h(38.0).px(12.0).gap(10.0).items_center().child(name).child(control)
 }
 
@@ -573,7 +578,7 @@ fn toggle(name: &str, on: bool, command: fn(bool) -> Command, look: &Look) -> El
 pub fn switch(name: &str, on: bool, flip: impl Fn(&mut State) + 'static, look: &Look) -> El {
     let switch = Switch::new(on)
         .key(format!("toggle-{name}"))
-        .label(name)
+        .label(tr(name))
         .hide_label()
         .track_on_color(look.accent)
         .on_toggle(flip)
@@ -581,14 +586,27 @@ pub fn switch(name: &str, on: bool, flip: impl Fn(&mut State) + 'static, look: &
     setting(name, switch, look)
 }
 
-/// A native pop-up menu button.
 fn picker(name: &str, id: u8, shown: &str, choices: &'static [(u8, &'static str)], command: fn(u8) -> Command, look: &Look) -> El {
+    dropdown(name, id, shown, choices, move |s, id, _| s.send(command(id)), look)
+}
+
+/// A native pop-up menu button.
+pub fn dropdown<T: Copy + PartialEq + 'static>(
+    name: &str,
+    now: T,
+    shown: &str,
+    choices: &'static [(T, &'static str)],
+    pick: impl Fn(&mut State, T, &mut Tx) + 'static,
+    look: &Look,
+) -> El {
     let key = format!("picker-{name}");
     let anchor = key.clone();
+    let shown = tr(shown);
+    let pick = Rc::new(pick);
     let button = row()
         .key(key)
         .role("combobox")
-        .label(format!("{name}, {shown}"))
+        .label(format!("{}, {shown}", tr(name)))
         .focusable(true)
         .h(24.0)
         .pl(9.0)
@@ -598,10 +616,13 @@ fn picker(name: &str, id: u8, shown: &str, choices: &'static [(u8, &'static str)
         .radius(7.0)
         .hover(look.hover())
         .on_press(move |_: &mut State, tx: &mut Tx| {
-            let menu = PopupMenu::picker(choices.iter().map(|(id, name)| (id.to_string(), *name)), &id.to_string());
-            tx.popup_menu(menu, anchor.as_str(), move |s: &mut State, picked, _| {
-                if let Some(id) = picked.and_then(|id| id.parse().ok()) {
-                    s.send(command(id));
+            // The menu knows each choice by its place in the list.
+            let at = choices.iter().position(|choice| choice.0 == now).map_or_else(String::new, |at| at.to_string());
+            let menu = PopupMenu::picker(choices.iter().enumerate().map(|(i, choice)| (i.to_string(), tr(choice.1))), &at);
+            let pick = pick.clone();
+            tx.popup_menu(menu, anchor.as_str(), move |s: &mut State, picked, tx| {
+                if let Some(choice) = picked.and_then(|at| choices.get(at.parse::<usize>().ok()?)) {
+                    pick(s, choice.0, tx);
                 }
             });
         })
@@ -635,7 +656,9 @@ fn sound(headset: &Headset, look: &Look) -> Vec<El> {
                 .padding(12.0)
                 .gap(10.0)
                 .child(
-                    text("The equalizer and surround don't work over LDAC. A stable connection brings them back, at a lower bit rate.")
+                    text(tr(
+                        "The equalizer and surround don't work over LDAC. A stable connection brings them back, at a lower bit rate.",
+                    ))
                         .w_full()
                         .wrap()
                         .font(BODY)
@@ -698,7 +721,7 @@ fn sliders(bands: Bands, look: &Look) -> El {
         let slot = el()
             .key(format!("band-{i}"))
             .role("slider")
-            .label(if label == "Bass" { "Clear Bass".to_owned() } else { format!("{label} hertz") })
+            .label(if label == "Bass" { tr("Clear Bass").to_owned() } else { format!("{} hertz", tr(label)) })
             .range_value(f64::from(value), f64::from(-limit), f64::from(limit))
             .focusable(true)
             .size(step, HEIGHT)
@@ -726,7 +749,7 @@ fn sliders(bands: Bands, look: &Look) -> El {
             .gap(5.0)
             .child(text(signed(value)).font(TINY).color(if value == 0 { look.faint() } else { look.accent }))
             .child(slot)
-            .child(text(label).font(TINY).color(look.soft()))
+            .child(text(tr(label)).font(TINY).color(look.soft()))
     });
     let plot = canvas(shape).key("curve").absolute(12.0, 12.0 + 13.0 + 5.0).size(width, HEIGHT).inert();
     el().w_full().padding(12.0).child(plot).child(row().motion(motion::SNAPPY).children(columns))
@@ -756,7 +779,7 @@ fn playback(headset: &Headset, look: &Look) -> Option<El> {
     let transport = |key: &str, icon, label: &str, size, command: Command| {
         el().key(key.to_owned())
             .role("button")
-            .label(label.to_owned())
+            .label(tr(label).to_owned())
             .focusable(true)
             .size(40.0, 32.0)
             .center()
@@ -778,7 +801,7 @@ fn playback(headset: &Headset, look: &Look) -> Option<El> {
     let slider = Slider::new("volume", f32::from(volume))
         .range(0.0..=30.0)
         .step(1.0)
-        .label("Volume")
+        .label(tr("Volume"))
         .hide_label()
         .fill()
         .width(PANEL - MARGIN - 24.0 - 24.0 - 56.0)
@@ -817,14 +840,9 @@ fn controls(headset: &Headset, look: &Look) -> Option<El> {
 fn system(s: &State, headset: &Headset, look: &Look) -> Option<El> {
     let mut rows = Vec::new();
     if let Some(state) = headset.optimizer {
-        let label = match state {
-            Optimizer::Idle => "Start",
-            Optimizer::MeasuringFit => "Measuring Fit…",
-            Optimizer::MeasuringPressure => "Measuring Pressure…",
-            Optimizer::Finishing => "Finishing…",
-        };
         let running = s.optimizing();
-        let button = push_button("optimize", label, look).on_press(move |s: &mut State| s.send(Command::Optimize(!running)));
+        let button = push_button("optimize", optimizer_label(state), look)
+            .on_press(move |s: &mut State| s.send(Command::Optimize(!running)));
         rows.push(setting("NC Optimizer", button, look));
     }
     if let Some(on) = headset.voice_guidance {
@@ -835,13 +853,23 @@ fn system(s: &State, headset: &Headset, look: &Look) -> Option<El> {
         rows.push(picker("Turn Off", id, named(choices, id), choices, Command::PowerOffAfter, look));
     }
     if let Some(version) = &headset.firmware {
-        let shown = if headset.firmware_is_final() { format!("{version}, the latest") } else { version.clone() };
+        let shown = if headset.firmware_is_final() { fill("{}, the latest", version) } else { version.clone() };
         rows.push(setting("Firmware", text(shown).font(BODY).color(look.soft()), look));
     }
     section("system", "System", rows, look)
 }
 
+pub fn optimizer_label(state: Optimizer) -> &'static str {
+    match state {
+        Optimizer::Idle => "Start",
+        Optimizer::MeasuringFit => "Measuring Fit…",
+        Optimizer::MeasuringPressure => "Measuring Pressure…",
+        Optimizer::Finishing => "Finishing…",
+    }
+}
+
 fn push_button(key: &str, label: &str, look: &Look) -> El {
+    let label = tr(label);
     row()
         .key(key.to_owned())
         .role("button")
